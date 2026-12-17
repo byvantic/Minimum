@@ -385,6 +385,16 @@ private final class WeakHandler: NSObject, WKScriptMessageHandler {
 /// A web view without the browser furniture: no Reload, Back or Forward in the right-click menu
 /// (Reload would reset the interface mid-reply), and no Inspect Element outside development runs.
 private final class MinimumWebView: WKWebView {
+    /// A press on the top chrome row of a window in the background reaches the page, so the window
+    /// can be grabbed and moved in one motion like any title bar. Elsewhere the first click only
+    /// brings the window forward, as usual.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        guard let event else { return false }
+        let p = convert(event.locationInWindow, from: nil)
+        let fromTop = isFlipped ? p.y : bounds.height - p.y
+        return fromTop <= chromeRowHeight
+    }
+
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
         var hidden: Set<String> = ["WKMenuItemIdentifierReload", "WKMenuItemIdentifierGoBack", "WKMenuItemIdentifierGoForward"]
