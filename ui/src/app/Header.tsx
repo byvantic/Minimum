@@ -97,7 +97,9 @@ const ContextSlot = memo(function ContextSlot({
     <WarmTooltip content="Where the context window goes" side="bottom" surfaceColor={INK} inkColor={SURFACE} size="sm" disabled={open}
       className="@max-[700px]/main:hidden">
       <div className="relative z-20 h-10 w-[144px]">
-        <div className="absolute right-0 top-0 z-30 w-[320px]">
+        {/* 320px wide so the panel can open leftwards; only the meter itself takes clicks, not the empty
+            width over the load switch beside it. */}
+        <div className="pointer-events-none absolute right-0 top-0 z-30 w-[320px]">
           <ContextMeter compact items={items} limit={limit} title="Context" width={320} radius={16}
             color={INK} surfaceColor={SURFACE} segments={28} onOpenChange={setOpen} />
         </div>

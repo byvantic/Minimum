@@ -1,4 +1,5 @@
 import { memo } from 'react'
+import lockup from '@/assets/lockup.svg'
 import { motion } from 'motion/react'
 import SignalOrb from '@/components/SignalOrb'
 import { useMicLevel, type Minimum } from './useMinimum'
@@ -35,8 +36,11 @@ export const EmptyState = memo(function EmptyState({ llm, recording, transcribin
     <div className="flex min-h-full flex-col items-center justify-center-safe px-6 pb-6 text-center">
       <Orb state={orb} recording={recording} />
       <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, ease }}
-        className="mt-6 flex items-center gap-2 text-[12px] font-medium uppercase leading-4 tracking-[0.14em] text-faint">
-        <span>Minimum</span>
+        className="mt-6 flex items-center gap-2 font-display text-[15px] leading-5 tracking-[-0.01em] text-mid">
+        {/* The brand lockup, drawn as a mask so it takes the line's grey; sized to the text's x-height. */}
+        <span role="img" aria-label="minimum" className="inline-block h-[13px] w-[65.5px] translate-y-px bg-current"
+          style={{ WebkitMaskImage: `url(${lockup})`, maskImage: `url(${lockup})`, WebkitMaskSize: 'contain', maskSize: 'contain',
+            WebkitMaskRepeat: 'no-repeat', maskRepeat: 'no-repeat', WebkitMaskPosition: 'center', maskPosition: 'center' }} />
         <span aria-hidden className="size-[3px] rounded-full bg-current opacity-70" />
         <span>Unrestricted local AI</span>
       </motion.div>
