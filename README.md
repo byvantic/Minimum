@@ -10,7 +10,8 @@ No account, no cloud, no filter. Everything you ask stays on your Mac.</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/macOS-14%2B-1C1C1E?style=flat-square" alt="macOS 14 or newer">
-  <img src="https://img.shields.io/badge/Apple%20silicon-M1%20or%20newer-1C1C1E?style=flat-square" alt="Apple silicon">
+  <img src="https://img.shields.io/badge/Apple%20silicon-M1%20or%20newer-1C1C1E?style=flat-square" alt="Apple silicon, M1 or newer">
+  <img src="https://img.shields.io/badge/memory-8%20GB%2B-1C1C1E?style=flat-square" alt="8 GB of unified memory or more">
   <img src="https://img.shields.io/badge/price-free-1C1C1E?style=flat-square" alt="Free">
 </p>
 
@@ -76,11 +77,15 @@ Open Settings with the gear at the bottom left, or press <kbd>⌘</kbd> <kbd>,</
 
 ## Requirements
 
+Minimum is designed for Macs with Apple silicon: every M-series chip from M1 upwards, with at least
+8 GB of unified memory. It runs the model on the chip's GPU and keeps it in unified memory, so Intel
+Macs are not supported.
+
 | | |
 | --- | --- |
-| Mac | Apple silicon (M1 or newer) |
+| Mac | Apple silicon, M1 or newer (M1, M2, M3, M4 and later, any variant) |
+| Memory | 8 GB of unified memory or more |
 | macOS | 14 Sonoma or newer |
-| Memory | 8 GB or more |
 | Disk | About 3 GB free for the model |
 
 ## Updates

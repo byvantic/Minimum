@@ -24,6 +24,8 @@ printf '\n%sMinimum%s %s· unrestricted local AI%s\n\n' "$bold" "$off" "$dim" "$
 
 [ "$(uname -s)" = Darwin ] || fail "Minimum is a Mac app."
 [ "$(uname -m)" = arm64 ] || fail "Minimum needs a Mac with Apple silicon (M1 or newer)."
+mem_gb=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+[ "$mem_gb" -ge 8 ] || fail "Minimum needs at least 8 GB of unified memory (this Mac has ${mem_gb} GB)."
 major="$(sw_vers -productVersion | cut -d. -f1)"
 [ "$major" -ge 14 ] || fail "Minimum needs macOS 14 Sonoma or newer (this Mac has $(sw_vers -productVersion))."
 
