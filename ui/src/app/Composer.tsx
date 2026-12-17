@@ -23,7 +23,7 @@ const NONE: never[] = []
 const sameInputs = ({ m: a }: { m: Minimum }, { m: b }: { m: Minimum }) => (
   a.llm === b.llm && a.generating === b.generating &&
   a.mic.recording === b.mic.recording && a.mic.transcribing === b.mic.transcribing &&
-  a.transcript === b.transcript && a.micStopSignal === b.micStopSignal &&
+  a.transcript === b.transcript && a.liveTranscript === b.liveTranscript && a.micStopSignal === b.micStopSignal &&
   a.ask === b.ask && a.stop === b.stop && a.notify === b.notify &&
   a.newChat === b.newChat && a.unload === b.unload &&
   a.micStart === b.micStart && a.micStop === b.micStop && a.micCancel === b.micCancel &&
@@ -32,13 +32,13 @@ const sameInputs = ({ m: a }: { m: Minimum }, { m: b }: { m: Minimum }) => (
 
 /** The React Bits PromptBar, with a VoicePill driven by the native microphone and whisper. */
 function ComposerView({ m }: { m: Minimum }) {
-  const { llm, generating, mic, transcript, micStopSignal, getMicLevel, ask, stop, notify, newChat, unload, micStart, micStop, micCancel } = m
+  const { llm, generating, mic, transcript, liveTranscript, micStopSignal, getMicLevel, ask, stop, notify, newChat, unload, micStart, micStop, micCancel } = m
   const ready = llm === 'loaded'
   const effort = useRef('Balanced')
   const [dictating, setDictating] = useState(false)
   const [cancelTick, setCancelTick] = useState(0)
-  // Internet access, remembered between launches. Sent with every message.
-  const [web, setWeb] = useState(() => localStorage.getItem('minimum.web') === 'on')
+  // Internet access, on unless switched off; remembered between launches and sent with every message.
+  const [web, setWeb] = useState(() => localStorage.getItem('minimum.web') !== 'off')
   const webRef = useRef(web)
   webRef.current = web
   const toggleWeb = useCallback(() => setWeb((v) => {
@@ -86,13 +86,7 @@ function ComposerView({ m }: { m: Minimum }) {
   const stopSignal = micStopSignal + cancelTick
   const pill = useMemo(() => (
     // Keeps the caret in the prompt when the pill is pressed; pointer and click events are unaffected.
-    <span className="flex flex-none items-center gap-1.5" onMouseDown={(e) => e.preventDefault()}>
-      <WarmTooltip content={web ? 'Internet access on' : 'Internet access off'} side="top" surfaceColor={INK} inkColor="#F1F1F3" size="sm">
-        <button type="button" onClick={toggleWeb} role="switch" aria-checked={web} aria-label="Internet access"
-          className={`grid size-9 place-items-center rounded-[10px] transition-[background-color,color,transform] duration-200 active:scale-95 ${web ? 'bg-[#1C1C1E] text-[#F1F1F3]' : 'bg-[rgba(28,28,30,0.06)] text-[#48484C] hover:bg-[rgba(28,28,30,0.1)]'}`}>
-          <HugeiconsIcon icon={Globe02Icon} size={17} strokeWidth={1.7} />
-        </button>
-      </WarmTooltip>
+    <span className="flex flex-none items-center gap-2" onMouseDown={(e) => e.preventDefault()}>
       <VoicePill
         mode="toggle" reactive="simulated" getLevel={getMicLevel} stopSignal={stopSignal}
         disabled={transcribing}
@@ -107,6 +101,15 @@ function ComposerView({ m }: { m: Minimum }) {
           else micStop()
         }}
       />
+      <WarmTooltip content={web ? 'Internet access on' : 'Internet access off'} side="top" surfaceColor={INK} inkColor="#F1F1F3" size="sm">
+        <button type="button" onClick={toggleWeb} role="switch" aria-checked={web} aria-label="Internet access"
+          className="relative grid size-9 place-items-center rounded-[10px] bg-[rgba(28,28,30,0.06)] text-[#48484C] shadow-[inset_0_0_0_1px_rgba(72,72,76,0.08),0_1px_2px_rgb(0_0_0/8%),0_6px_16px_-6px_rgb(0_0_0/16%)] transition-[background-color,transform] duration-200 hover:bg-[rgba(28,28,30,0.1)] active:scale-95">
+          <HugeiconsIcon icon={Globe02Icon} size={17} strokeWidth={1.7} />
+          {/* Off: a slash drawn across the globe, with a hairline of the button's grey cutting it out. */}
+          <span aria-hidden
+            className={`pointer-events-none absolute left-1/2 top-1/2 h-[1.7px] w-[22px] -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-full bg-current shadow-[0_0_0_1.5px_#F0F0F1] transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${web ? 'scale-x-0' : 'scale-x-100'}`} />
+        </button>
+      </WarmTooltip>
     </span>
   ), [transcribing, stopSignal, getMicLevel, micStart, micStop, micCancel, web, toggleWeb])
 
@@ -132,6 +135,7 @@ function ComposerView({ m }: { m: Minimum }) {
       onSend={onSend}
       onStop={stop}
       insert={transcript}
+      live={liveTranscript}
       dictationSlot={pill}
     />
   )

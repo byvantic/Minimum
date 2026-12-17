@@ -20,6 +20,10 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     /// The latest left-button press in the window, for `drag`: the bridge message arrives after WebKit
     /// has handled the event, so AppKit's current event is no longer the press.
     private var lastMouseDown: NSEvent?
+    /// Live dictation: while recording, the take so far is re-transcribed about every 0.8 s and sent
+    /// as `partial`. One pass at a time; the final pass on stop replaces whatever was shown.
+    private var partialTimer: Timer?
+    private var partialBusy = false
     private var mouseMonitor: Any?
 
     init(engine: Engine) {
@@ -215,24 +219,51 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
                     return
                 }
                 self.engine.preloadSpeech()
-                do { try self.recorder.start(); self.emit("micState", ["recording": true]) }
+                do { try self.recorder.start(); self.emit("micState", ["recording": true]); self.startPartials(token: token) }
                 catch { self.emit("micError", ["message": error.localizedDescription]) }
             }
         case "micStop":
             micToken += 1
+            stopPartials()
             // Nothing was recording (the permission prompt was still open): just reset the pill.
             guard recorder.isRecording else { emit("micState", ["recording": false, "transcribing": false]); return }
             finishRecording()
         case "micCancel":
             micToken += 1
+            stopPartials()
             _ = recorder.stop()
             emit("micState", ["recording": false])
         default: break
         }
     }
 
+    private func startPartials(token: Int) {
+        partialTimer?.invalidate()
+        partialTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in
+            guard let self, token == self.micToken, self.recorder.isRecording, !self.partialBusy else { return }
+            let pcm = self.recorder.snapshot()
+            guard pcm.count > 16_000 / 2, Recorder.containsSpeech(pcm) else { return }
+            self.partialBusy = true
+            self.engine.transcribe(pcm) { [weak self] result in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.partialBusy = false
+                    // A pass that finishes after stop or cancel is dropped: the final transcript owns the text.
+                    guard token == self.micToken, self.recorder.isRecording, case .success(let text) = result else { return }
+                    self.emit("partial", ["text": text])
+                }
+            }
+        }
+    }
+
+    private func stopPartials() {
+        partialTimer?.invalidate()
+        partialTimer = nil
+    }
+
     /// Ends the take and sends it to whisper. Silence is never transcribed: whisper invents words for it.
     private func finishRecording() {
+        stopPartials()
         let pcm = recorder.stop()
         emit("micState", ["recording": false, "transcribing": true])
         guard pcm.count > 16_000 / 4, Recorder.containsSpeech(pcm) else {

@@ -74,6 +74,8 @@ export interface PromptBarProps {
   dictationSlot?: ReactNode;
   /** Minimum: text appended to the draft whenever `n` changes (dictation results). */
   insert?: { text: string; n: number } | null;
+  /** Minimum: live dictation, shown in place after the draft and replaced by the next `insert`. */
+  live?: { text: string; n: number } | null;
   /** Minimum: hide the + sources and attachments button. */
   hidePlus?: boolean;
   /** Minimum: called when a slash command is picked, instead of inserting its name. */
@@ -274,6 +276,7 @@ const PromptBar: React.FC<PromptBarProps> = ({
   onDictate,
   dictationSlot,
   insert,
+  live,
   hidePlus = false,
   onCommand,
   background = '#ffffff',
@@ -561,12 +564,25 @@ const PromptBar: React.FC<PromptBarProps> = ({
     focusInput();
   };
 
+  // Dictation: live text sits after the draft as it was when dictation began (dictBase); the final
+  // transcript replaces it, and an empty one (silence or cancel) just restores that draft.
+  const dictBase = useRef<string | null>(null);
+  const joinDictation = (base: string, t: string) => (!t ? base : base.trim() ? `${base.trimEnd()} ${t}` : t);
+  const lastLive = useRef(live?.n);
+  useEffect(() => {
+    if (!live || live.n === lastLive.current) return;
+    lastLive.current = live.n;
+    if (dictBase.current === null) dictBase.current = draft;
+    setDraft(joinDictation(dictBase.current, live.text));
+  });
   const lastInsert = useRef(insert?.n);
   useEffect(() => {
     if (!insert || insert.n === lastInsert.current) return;
     lastInsert.current = insert.n;
-    setDraft(d => (d.trim() ? `${d.trimEnd()} ${insert.text}` : insert.text));
-    focusInput();
+    const base = dictBase.current ?? draft;
+    dictBase.current = null;
+    setDraft(joinDictation(base, insert.text));
+    if (insert.text) focusInput();
   });
 
   const send = () => {

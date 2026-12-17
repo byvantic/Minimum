@@ -16,6 +16,7 @@ export type NativeEvent =
   | { type: 'micState'; recording: boolean; transcribing?: boolean }
   | { type: 'micLevel'; level: number }
   | { type: 'transcript'; text: string }
+  | { type: 'partial'; text: string }
   | { type: 'micError'; message: string }
   | { type: 'chats'; data: string }
   | { type: 'title'; chatId: string; title: string }

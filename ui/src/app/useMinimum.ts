@@ -118,6 +118,8 @@ export function useMinimum() {
   // The input level is not React state (see useMicLevel); only the two flags below re-render the app.
   const [mic, setMic] = useState<{ recording: boolean; transcribing: boolean }>({ recording: false, transcribing: false })
   const [transcript, setTranscript] = useState<{ text: string; n: number } | null>(null)
+  // Live dictation: what whisper has heard so far. The final transcript replaces it.
+  const [liveTranscript, setLiveTranscript] = useState<{ text: string; n: number } | null>(null)
   const [toast, setToast] = useState<{ text: string; n: number } | null>(null)
   const [chats, setChats] = useState<Conversation[]>([])
   const [chatsReady, setChatsReady] = useState(false)
@@ -323,11 +325,17 @@ export function useMinimum() {
           if (!recording.current) break
           micLevelStore.set(e.level)
           break
+        case 'partial': {
+          const text = cleanTranscript(e.text)
+          if (text) setLiveTranscript({ text, n: Date.now() })
+          break
+        }
         case 'transcript': {
           setMic((m) => ({ ...m, transcribing: false }))
           const text = cleanTranscript(e.text)
           if (!text) notify('No speech was heard.')
-          else setTranscript({ text, n: Date.now() })
+          // Sent even when empty: it also clears any live text that was showing.
+          setTranscript({ text, n: Date.now() })
           break
         }
         case 'chats': {
@@ -439,7 +447,11 @@ export function useMinimum() {
 
   const micStart = useCallback(() => { wantMic.current = true; send({ cmd: 'micStart' }) }, [])
   const micStop = useCallback(() => { wantMic.current = false; send({ cmd: 'micStop' }) }, [])
-  const micCancel = useCallback(() => { wantMic.current = false; send({ cmd: 'micCancel' }) }, [])
+  const micCancel = useCallback(() => {
+    wantMic.current = false
+    send({ cmd: 'micCancel' })
+    setTranscript({ text: '', n: Date.now() }) // takes back any live text
+  }, [])
 
   // ---- Context use and speed, read back from the conversation itself -------------------------
   const settledStats = useMemo(() => {
@@ -458,7 +470,7 @@ export function useMinimum() {
 
   return {
     llm, model, messages, generating, liveTps, lastTps, tpsHistory, loadSeconds, usedTokens, lastRun, micStopSignal,
-    mic, getMicLevel, transcript, toast, notify,
+    mic, getMicLevel, transcript, liveTranscript, toast, notify,
     chats, chatId, newChat, openChat, deleteChat, deleteAll,
     load, unload, stop, ask, micStart, micStop, micCancel,
   }

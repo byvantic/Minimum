@@ -69,6 +69,12 @@ final class Recorder {
         isRecording = true
     }
 
+    /// Everything captured so far, while recording carries on: for live, in-progress transcripts.
+    func snapshot() -> [Float] {
+        lock.lock(); defer { lock.unlock() }
+        return samples
+    }
+
     func stop() -> [Float] {
         guard isRecording else { return [] }
         engine.inputNode.removeTap(onBus: 0)
