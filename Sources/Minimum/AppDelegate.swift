@@ -4,8 +4,21 @@ import CEngine
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow!
     private var controller: WebController!
+    private var terminating = false
+    private var signalSources: [DispatchSourceSignal] = []
+    private let signalLock = NSLock()
+    private var signalCount = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // One copy at a time: a second one would load another 2.6 GB model and both would
+        // overwrite the same conversations file. Bring the running copy forward instead.
+        if let id = Bundle.main.bundleIdentifier,
+           let other = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+               .first(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) {
+            other.activate()
+            exit(0)
+        }
+
         mm_backend_init()
         buildMenu()
 
@@ -14,11 +27,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             contentRect: frame,
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false          // the app delegate holds the only reference
         window.title = "Minimum"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = false
-        window.minSize = NSSize(width: 720, height: 520)
+        window.minSize = NSSize(width: 800, height: 600)
         window.backgroundColor = NSColor(red: 0.902, green: 0.902, blue: 0.910, alpha: 1)
         window.appearance = NSAppearance(named: .aqua)
         window.delegate = self
@@ -32,32 +46,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         controller.webView.autoresizingMask = [.width, .height]
         container.addSubview(controller.webView)
         // The interface draws its own title strip; this transparent view makes it drag the window.
-        let strip = DragStrip(frame: NSRect(x: 0, y: frame.height - 38, width: frame.width, height: 38))
+        // It is exactly the 28 pt titlebar band: controls in the web content start below it.
+        let strip = DragStrip(frame: NSRect(x: 0, y: frame.height - 28, width: frame.width, height: 28))
         strip.autoresizingMask = [.width, .minYMargin]
         container.addSubview(strip)
         window.contentView = container
+        window.makeFirstResponder(controller.webView)   // keys work before the first click
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
 
-        // Unload on Ctrl-C / kill as well as on a normal quit.
+        installSignalHandlers()
+    }
+
+    // MARK: - Quitting
+
+    /// Ctrl-C, `kill` and logout arrive as signals. Handling them on the main queue (not inside a C
+    /// signal handler) lets them take the normal quit path, which unloads the model safely.
+    private func installSignalHandlers() {
         for sig in [SIGINT, SIGTERM, SIGHUP] {
-            signal(sig) { _ in
-                mm_unload(); mw_unload()
-                exit(0)
+            signal(sig, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            source.setEventHandler { NSApp.terminate(nil) }
+            source.resume()
+            signalSources.append(source)
+
+            // A second signal means "now". It runs off the main queue, so it still works if a
+            // quit is stuck. The OS frees the model's memory with the process.
+            let escape = DispatchSource.makeSignalSource(signal: sig, queue: .global(qos: .userInitiated))
+            escape.setEventHandler { [weak self] in
+                guard let self else { return }
+                self.signalLock.lock(); self.signalCount += 1; let n = self.signalCount; self.signalLock.unlock()
+                if n >= 2 { _exit(0) }
             }
+            escape.resume()
+            signalSources.append(escape)
         }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
-    // Closing the app always unloads the model and frees its memory.
+    // Closing the app always unloads the model and frees its memory. The unload can wait for the
+    // end of a reply or a load, so it runs off the main thread and the window stays responsive.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        Engine.shared.shutdown()
-        return .terminateNow
+        if terminating { return .terminateLater }
+        terminating = true
+        controller?.stopRecordingIfNeeded()
+        ChatStore.flush()
+        DispatchQueue.global(qos: .userInitiated).async {
+            Engine.shared.shutdown()
+            DispatchQueue.main.async { NSApp.reply(toApplicationShouldTerminate: true) }
+        }
+        // Backstop: never hang on quit.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 20) { _exit(0) }
+        return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        Engine.shared.shutdown()
+        ChatStore.flush()
+        Engine.shared.shutdown()      // already done on the normal path; kept as a safety net
+    }
+
+    // MARK: - Menu
+
+    @objc private func newConversation() {
+        controller?.newConversation()
     }
 
     private func buildMenu() {
@@ -72,6 +124,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         appMenu.addItem(withTitle: "Quit Minimum", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         main.addItem(appItem)
+
+        let fileItem = NSMenuItem()
+        let file = NSMenu(title: "File")
+        let new = NSMenuItem(title: "New Conversation", action: #selector(newConversation), keyEquivalent: "n")
+        new.target = self
+        file.addItem(new)
+        fileItem.submenu = file
+        main.addItem(fileItem)
 
         let editItem = NSMenuItem()
         let edit = NSMenu(title: "Edit")

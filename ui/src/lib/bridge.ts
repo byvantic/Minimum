@@ -18,6 +18,7 @@ export type NativeEvent =
   | { type: 'transcript'; text: string }
   | { type: 'micError'; message: string }
   | { type: 'chats'; data: string }
+  | { type: 'title'; chatId: string; title: string }
 
 export type Command =
   | { cmd: 'hello' }
@@ -30,6 +31,7 @@ export type Command =
   | { cmd: 'micCancel' }
   | { cmd: 'loadChats' }
   | { cmd: 'saveChats'; data: string }
+  | { cmd: 'title'; chatId: string; text: string }
 
 type Listener = (e: NativeEvent) => void
 const listeners = new Set<Listener>()
@@ -41,7 +43,12 @@ declare global {
   }
 }
 
-window.__minimum = { receive: (e) => listeners.forEach((l) => l(e)) }
+// One misbehaving listener must never stop the others from hearing the engine.
+window.__minimum = {
+  receive: (e) => listeners.forEach((l) => {
+    try { l(e) } catch (err) { console.error('[minimum] event handler failed', e.type, err) }
+  }),
+}
 
 export function onNative(l: Listener) {
   listeners.add(l)
@@ -58,7 +65,8 @@ export function send(c: Command) {
 
 // ---- Design-time stand-in so the interface can be previewed outside the app ----
 let mockState: LlmState = 'unloaded'
-function emit(e: NativeEvent, ms = 0) { setTimeout(() => window.__minimum!.receive(e), ms) }
+let mockRun: { id: string; start: number; timers: number[] } | null = null
+function emit(e: NativeEvent, ms = 0): number { return window.setTimeout(() => window.__minimum!.receive(e), ms) }
 function mock(c: Command) {
   switch (c.cmd) {
     case 'hello':
@@ -73,11 +81,25 @@ function mock(c: Command) {
       break
     case 'generate': {
       const words = '<think>\nThe user wants a short answer. Keep it crisp.\n</think>\n\nHere is a **mock** reply so the interface can be designed outside the app. It streams in word by word, with `code`, lists:\n\n- one\n- two\n\nand a tidy finish.'.split(/(?<=\s)/)
-      let n = 0
-      words.forEach((w, i) => emit({ type: 'delta', id: c.id, text: w, tokens: ++n, tps: 58 + Math.sin(i) * 6 }, 120 + i * 45))
-      emit({ type: 'done', id: c.id, promptTokens: 40, tokens: words.length, promptMs: 120, generateMs: words.length * 45, tps: 61.2, stopReason: 0, seconds: 2.4 }, 200 + words.length * 45)
+      // One token every 45 ms, like a slow engine; tps is the running average, as the native side reports it.
+      const run = { id: c.id, start: Date.now(), timers: [] as number[] }
+      mockRun = run
+      words.forEach((w, i) => run.timers.push(emit({ type: 'delta', id: c.id, text: w, tokens: i + 1, tps: 22 + Math.sin(i) * 0.6 }, 120 + i * 45)))
+      run.timers.push(window.setTimeout(() => {
+        if (mockRun === run) mockRun = null
+        window.__minimum!.receive({ type: 'done', id: c.id, promptTokens: 40, tokens: words.length, promptMs: 120, generateMs: words.length * 45, tps: 22.1, stopReason: 0, seconds: 0.2 + words.length * 0.045 })
+      }, 200 + words.length * 45))
       break
     }
+    case 'stop':
+      if (mockRun) {
+        const run = mockRun
+        mockRun = null
+        run.timers.forEach((t) => clearTimeout(t))
+        const tokens = Math.max(0, Math.floor((Date.now() - run.start - 120) / 45))
+        emit({ type: 'done', id: run.id, promptTokens: 40, tokens, promptMs: 120, generateMs: tokens * 45, tps: 22.1, stopReason: 1, seconds: (Date.now() - run.start) / 1000 }, 40)
+      }
+      break
     case 'micStart': emit({ type: 'micState', recording: true }); break
     case 'micStop':
       emit({ type: 'micState', recording: false, transcribing: true })
@@ -86,5 +108,6 @@ function mock(c: Command) {
     case 'micCancel': emit({ type: 'micState', recording: false }); break
     case 'loadChats': emit({ type: 'chats', data: localStorage.getItem('minimum.chats') ?? '[]' }); break
     case 'saveChats': localStorage.setItem('minimum.chats', c.data); break
+    case 'title': emit({ type: 'title', chatId: c.chatId, title: c.text.split(/\s+/).slice(0, 5).join(' ') }, 300); break
   }
 }

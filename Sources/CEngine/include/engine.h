@@ -29,12 +29,19 @@ bool    mm_is_loaded(void);
 int32_t mm_context_size(void);
 
 // Generates an assistant turn for the given conversation. Blocks until finished.
+// If the conversation is too long for the context window, the oldest user/assistant turns are
+// dropped (system messages and the newest message are always kept).
+// Returns 0 on success; -4 when the newest message alone does not fit, -5 when decoding failed
+// part-way (the text already streamed is valid), -9 when the engine is shutting down.
 // think_budget: 0 = no thinking (Instant), N > 0 = close the think block after N thinking tokens.
 int32_t mm_generate(const char * const * roles, const char * const * contents, int32_t n_messages,
                     float temperature, int32_t max_tokens, int32_t think_budget,
                     mm_piece_cb on_piece, void * user, mm_stats * out_stats);
 // Asks a running mm_generate to stop at the next token. Safe from any thread.
 void    mm_request_stop(void);
+// Called once on quit, from any thread. Stops the running reply, aborts a model load or a
+// transcription that is in progress, and makes every later mm_load / mm_generate return -9.
+void    mm_shutdown(void);
 
 // ---- speech to text ----
 int32_t mw_load(const char * model_path);

@@ -4,9 +4,11 @@ Model/
 *.bin
 # Vendored engines (built by scripts/build-engines.sh)
 Vendor/
-# Build output
+# Build output (dist is a symlink to ~/Library/Developer/Minimum/dist, so the directory pattern alone does not match it)
 .build/
+dist
 dist/
+dist.nosync/
 ui/dist/
 ui/node_modules/
 # Local

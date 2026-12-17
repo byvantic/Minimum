@@ -1,5 +1,5 @@
 'use client';
-import { useId, useState, useRef, type CSSProperties } from 'react';
+import { useEffect, useId, useState, useRef, type CSSProperties } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowDown01Icon } from '@hugeicons/core-free-icons';
@@ -20,6 +20,11 @@ export interface ContextMeterProps {
   showRemaining?: boolean;
   width?: number;
   radius?: number;
+  /**
+   * A 40px-high closed pill (144px wide) that sits at the right edge of the box and opens leftwards.
+   * The root ignores the pointer outside the pill, so it can float over a toolbar without blocking it.
+   */
+  compact?: boolean;
   duration?: number;
   color?: string;
   surfaceColor?: string;
@@ -33,7 +38,7 @@ const examples = [
   { label: 'Tool calls', tokens: 10800 },
   { label: 'Instructions', tokens: 3120 }
 ];
-const palette = ['#688dff', '#3ec8ab', '#ffb254', '#c68fff'];
+const palette = ['#1C1C1E', '#8A8A8E', '#D2D2D6', '#303032'];
 const amount = (n: number) => (Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0);
 const format = (n: number) => n.toLocaleString('en-US');
 
@@ -48,6 +53,7 @@ export default function ContextMeter({
   showRemaining = true,
   width = 320,
   radius = 22,
+  compact = false,
   duration = 360,
   surfaceColor = 'light-dark(#f5f5f6, #19191b)',
   color = 'light-dark(#18181b, #fafafa)',
@@ -59,6 +65,7 @@ export default function ContextMeter({
   const [focused, setFocused] = useState(-1);
   const [pinned, setPinned] = useState(-1);
   const button = useRef<HTMLButtonElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const id = useId();
   const max = Math.max(1, amount(limit));
   const count = Math.max(16, Math.min(96, amount(segments)));
@@ -95,11 +102,25 @@ export default function ContextMeter({
     setOpen(!open);
     onOpenChange?.(!open);
   };
+  // An open panel floats over what is behind it, so a press anywhere else puts it away.
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => {
+      if (rootRef.current?.contains(e.target as Node)) return;
+      reset();
+      setOpen(false);
+      onOpenChange?.(false);
+    };
+    document.addEventListener('pointerdown', away);
+    return () => document.removeEventListener('pointerdown', away);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, pinned, onOpenChange, onSelect]);
   const headline = chosen?.label ?? title;
   const caption = chosen ? `${format(chosen.tokens)} tokens` : `${format(total)} / ${format(max)} tokens`;
   return (
     <div
-      className={`[--cm-muted:color-mix(in_srgb,var(--cm-ink)_68%,transparent)] [--cm-empty:color-mix(in_srgb,var(--cm-ink)_14%,transparent)] [--cm-alert:light-dark(#ba3538,#ff8888)] [--cm-inner:max(4px,calc(var(--cm-radius)_-_6px))] max-w-full flex justify-center [container-type:inline-size] [font-family:inherit] [color:var(--cm-ink)] tabular-nums ${className}`}
+      ref={rootRef}
+      className={`[--cm-muted:color-mix(in_srgb,var(--cm-ink)_68%,transparent)] [--cm-empty:color-mix(in_srgb,var(--cm-ink)_14%,transparent)] [--cm-alert:var(--cm-ink)] [--cm-inner:max(4px,calc(var(--cm-radius)_-_6px))] max-w-full flex ${compact ? 'justify-end pointer-events-none' : 'justify-center'} [container-type:inline-size] [font-family:inherit] [color:var(--cm-ink)] tabular-nums ${className}`}
       style={
         { width, '--cm-ink': color, '--cm-bg': surfaceColor, '--cm-radius': `${radius}px`, ...style } as CSSProperties
       }
@@ -113,14 +134,14 @@ export default function ContextMeter({
     >
       <motion.div
         initial={false}
-        animate={{ width: open ? 'calc(100% + 0px)' : 'calc(0% + 168px)' }}
+        animate={{ width: open ? 'calc(100% + 0px)' : `calc(0% + ${compact ? 144 : 168}px)` }}
         transition={spring}
-        className="box-border overflow-hidden rounded-[var(--cm-radius)] [background:var(--cm-bg)] p-[6px] max-w-full [box-shadow:0_0_0_1px_light-dark(#0000000c,transparent),_0_2px_3px_#0000000a,_0_10px_24px_-10px_#00000030]"
+        className={`box-border overflow-hidden rounded-[var(--cm-radius)] [background:var(--cm-bg)] ${compact ? 'p-1 pointer-events-auto' : 'p-[6px]'} max-w-full [box-shadow:0_0_0_1px_light-dark(#0000000c,transparent),_0_2px_3px_#0000000a,_0_10px_24px_-10px_#00000030]`}
       >
         <button
           ref={button}
           type="button"
-          className="box-border cursor-pointer touch-manipulation [-webkit-tap-highlight-color:transparent] border-0 m-0 [font-family:inherit] w-full flex gap-[12px] items-center [padding:6px_9px_6px_6px] [color:inherit] bg-transparent text-left rounded-[var(--cm-inner)] focus-visible:[outline:2px_solid_color-mix(in_srgb,currentColor_40%,transparent)] focus-visible:[outline-offset:1px]"
+          className={`box-border cursor-pointer touch-manipulation [-webkit-tap-highlight-color:transparent] border-0 m-0 [font-family:inherit] w-full flex items-center [color:inherit] ${compact ? 'gap-2 [padding:4px_8px_4px_4px]' : 'gap-[12px] [padding:6px_9px_6px_6px]'} bg-transparent text-left rounded-[var(--cm-inner)] focus-visible:[outline:2px_solid_color-mix(in_srgb,currentColor_40%,transparent)] focus-visible:[outline-offset:1px]`}
           aria-expanded={open}
           aria-controls={id}
           onClick={toggle}
@@ -129,7 +150,7 @@ export default function ContextMeter({
           <motion.span
             className="relative grid place-items-center shrink-0"
             initial={false}
-            animate={{ width: open ? 68 : 32, height: open ? 68 : 32 }}
+            animate={{ width: open ? 68 : compact ? 24 : 32, height: open ? 68 : compact ? 24 : 32 }}
             transition={spring}
             aria-hidden="true"
           >
@@ -157,7 +178,7 @@ export default function ContextMeter({
               })}
             </svg>
             <motion.span
-              className="absolute text-[13px] font-[600] tracking-[-.03em]"
+              className="absolute text-[13px] font-medium tracking-[-.03em]"
               initial={false}
               animate={{ opacity: open ? 1 : 0, scale: open ? 1 : 0.6 }}
               transition={spring}
@@ -168,12 +189,12 @@ export default function ContextMeter({
           </motion.span>
           <span className="relative grid items-center min-w-0 flex-1 tabular-nums">
             <motion.span
-              className="absolute block [width:calc(100cqw_-_136px)]"
+              className={`absolute block ${compact ? '[width:calc(100cqw_-_121px)]' : '[width:calc(100cqw_-_136px)]'}`}
               initial={false}
               animate={{ opacity: open ? 1 : 0 }}
               transition={{ duration: time * 0.36, delay: open ? time * 0.26 : 0 }}
             >
-              <span className="block font-[570] text-[14px] tracking-[-.025em] whitespace-nowrap leading-[20px] overflow-hidden text-ellipsis">
+              <span className="block font-medium text-[14px] tracking-[-.025em] whitespace-nowrap leading-[20px] overflow-hidden text-ellipsis">
                 {headline}
               </span>
               <span className="block overflow-hidden whitespace-nowrap text-ellipsis text-[12px] mt-[3px] [color:var(--cm-muted)] tracking-[-.016em] leading-[18px]">
@@ -181,13 +202,13 @@ export default function ContextMeter({
               </span>
             </motion.span>
             <motion.span
-              className="block font-[570] text-[14px] tracking-[-.025em] whitespace-nowrap leading-[20px] overflow-hidden text-ellipsis absolute max-w-full"
+              className={`block font-medium ${compact ? 'text-[13px]' : 'text-[14px]'} tracking-[-.025em] whitespace-nowrap leading-[20px] overflow-hidden text-ellipsis absolute max-w-full`}
               style={{ color: over ? 'var(--cm-alert)' : undefined }}
               initial={false}
               animate={{ opacity: open ? 0 : 1 }}
               transition={{ duration: time * 0.24, delay: open ? 0 : time * 0.32 }}
             >
-              {percentage(total)} used
+              {over ? 'Over limit' : `${percentage(total)} used`}
             </motion.span>
           </span>
           <motion.span
@@ -196,7 +217,7 @@ export default function ContextMeter({
             animate={{ rotate: open ? 180 : 0 }}
             transition={spring}
           >
-            <HugeiconsIcon icon={ArrowDown01Icon} size={17} strokeWidth={1.85} aria-hidden="true" />
+            <HugeiconsIcon icon={ArrowDown01Icon} size={compact ? 16 : 17} strokeWidth={1.85} aria-hidden="true" />
           </motion.span>
         </button>
         <motion.div
@@ -210,7 +231,7 @@ export default function ContextMeter({
         >
           <div className="overflow-hidden min-h-[0]">
             <div
-              className="grid box-border gap-[2px] max-h-[232px] overflow-y-auto p-[5px] [width:calc(100cqw_-_12px)] rounded-[var(--cm-inner)] [background:light-dark(#fff,#101012)] mt-[5px] [box-shadow:inset_0_0_0_1px_light-dark(#0000000a,transparent)]"
+              className={`grid box-border gap-[2px] max-h-[232px] overflow-y-auto p-[5px] ${compact ? '[width:calc(100cqw_-_8px)]' : '[width:calc(100cqw_-_12px)]'} rounded-[var(--cm-inner)] [background:light-dark(#fff,#101012)] mt-[5px] [box-shadow:inset_0_0_0_1px_light-dark(#0000000a,transparent)]`}
               onPointerLeave={() => setHover(-1)}
             >
               {data.map((item, i) => (
@@ -247,7 +268,7 @@ export default function ContextMeter({
                       transition={{ ...spring, delay: open ? time * 0.045 * Math.min(i, 5) : 0 }}
                     />
                   </span>
-                  <span className="min-w-[52px] [text-align:right] text-[12px] font-[500] tracking-[-.02em]">
+                  <span className="min-w-[52px] [text-align:right] text-[12px] font-medium tracking-[-.02em]">
                     {format(item.tokens)}
                   </span>
                 </button>

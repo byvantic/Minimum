@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import SwipeToast from '@/components/SwipeToast'
 import { useMinimum } from '@/app/useMinimum'
@@ -8,72 +8,117 @@ import { MessageView } from '@/app/MessageView'
 import { Composer } from '@/app/Composer'
 import { EmptyState } from '@/app/EmptyState'
 
+const focusPrompt = () => document.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true })
+
 export default function App() {
   const m = useMinimum()
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
+  const [content, setContent] = useState<HTMLDivElement | null>(null)
   const [toastOpen, setToastOpen] = useState(false)
 
-  // Follow the stream unless the reader has scrolled up.
+  // Messages that were already in a conversation when it opened appear without an entrance,
+  // so reopening a long chat does not replay every animation. Later messages animate as usual.
+  const [baseline, setBaseline] = useState({ id: m.chatId, n: m.messages.length })
+  if (baseline.id !== m.chatId) setBaseline({ id: m.chatId, n: m.messages.length })
+
+  // Follow the stream unless the reader has scrolled up. A ResizeObserver on the column scrolls in the
+  // same frame the text grows (no flash of clipped text), and it also lands a freshly opened chat on its
+  // latest message. Following is re-armed when a chat opens and whenever a reply starts.
+  useEffect(() => { stick.current = true }, [m.chatId])
+  useEffect(() => { if (m.generating) stick.current = true }, [m.generating])
   useEffect(() => {
     const el = scroller.current
-    if (el && stick.current) el.scrollTo({ top: el.scrollHeight })
-  }, [m.messages])
+    if (!el || !content) return
+    stick.current = true
+    const ro = new ResizeObserver(() => { if (stick.current) el.scrollTop = el.scrollHeight })
+    ro.observe(content)
+    return () => ro.disconnect()
+  }, [content])
 
   useEffect(() => {
     if (m.toast) setToastOpen(true)
   }, [m.toast])
 
-  // ⌘N starts a new conversation.
+  // ⌘N starts a new conversation (the File menu normally handles it; this covers a key that reaches the page).
+  const { newChat, load, unload } = m
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.metaKey && e.key.toLowerCase() === 'n') { e.preventDefault(); m.newChat() } }
+    const onKey = (e: KeyboardEvent) => { if (e.metaKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newChat() } }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [m.newChat])
+  }, [newChat])
+
+  // The prompt is always one keystroke away: focused at launch, on a new or opened chat, and when the
+  // model finishes loading; typing anywhere else in the window starts typing into it.
+  useEffect(() => { focusPrompt() }, [m.chatId])
+  useEffect(() => { if (m.llm === 'loaded') focusPrompt() }, [m.llm])
+  useEffect(() => {
+    const onType = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.defaultPrevented) return
+      if (e.key.length !== 1 || e.key === ' ') return
+      if ((e.target as HTMLElement | null)?.closest('textarea, input, select, [contenteditable]')) return
+      const ta = document.querySelector<HTMLTextAreaElement>('textarea')
+      if (ta && !ta.disabled) ta.focus({ preventScroll: true })
+    }
+    window.addEventListener('keydown', onType)
+    return () => window.removeEventListener('keydown', onType)
+  }, [])
 
   // Automation hook used by `Minimum --demo` for screenshots and smoke tests.
+  const ask = m.ask
   useEffect(() => {
-    ;(window as unknown as { __minimumTest: unknown }).__minimumTest = { load: m.load, ask: m.ask, unload: m.unload, newChat: m.newChat }
-  }, [m.load, m.ask, m.unload, m.newChat])
+    ;(window as unknown as { __minimumTest: unknown }).__minimumTest = { load, ask, unload, newChat }
+  }, [load, ask, unload, newChat])
+
+  const onPick = useCallback((p: string) => { ask(p) }, [ask])
 
   const empty = m.messages.length === 0
 
   return (
     <div className="flex h-full bg-ink">
       <Sidebar m={m} />
-      <div className="relative flex min-w-0 flex-1 flex-col">
-        <div className="h-7 shrink-0" />
-        <div className="w-full px-8">
+      <div className="@container/main relative flex min-w-0 flex-1 flex-col pt-7">
+        <header className="relative z-20 flex h-[52px] shrink-0 items-center border-b border-line px-6">
           <Header m={m} />
-        </div>
-        <div className="h-px bg-line" />
+        </header>
 
-        <div ref={scroller}
-          onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80 }}
-          className="relative min-h-0 flex-1 overflow-y-auto [mask-image:linear-gradient(to_bottom,transparent,black_24px,black_calc(100%-24px),transparent)]">
-          <AnimatePresence mode="wait">
-            {empty ? (
-              <motion.div key={'empty' + m.chatId} className="h-full" exit={{ opacity: 0, y: -12, filter: 'blur(8px)' }} transition={{ duration: 0.3 }}>
-                <EmptyState m={m} onPick={(p) => m.ask(p)} />
-              </motion.div>
-            ) : (
-              <motion.div key={'chat' + m.chatId} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-                className="mx-auto flex w-full max-w-[720px] flex-col gap-8 px-0 pt-10 pb-12">
-                {m.messages.map((msg) => <MessageView key={msg.id} msg={msg} />)}
-              </motion.div>
-            )}
-          </AnimatePresence>
+        <div className="relative min-h-0 flex-1">
+          <div ref={scroller}
+            role="log" aria-label="Conversation" aria-live="polite" aria-relevant="additions" aria-busy={m.generating}
+            onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80 }}
+            className="absolute inset-0 overflow-y-auto">
+            <AnimatePresence mode="wait">
+              {empty ? (
+                <motion.div key={'empty' + m.chatId} className="h-full" exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}>
+                  <EmptyState llm={m.llm} recording={m.mic.recording} transcribing={m.mic.transcribing} onPick={onPick} />
+                </motion.div>
+              ) : (
+                <motion.div key={'chat' + m.chatId} ref={setContent}
+                  initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}
+                  className="mx-auto flex w-full max-w-[720px] flex-col px-6 pt-8 pb-8">
+                  {m.messages.map((msg, i) => <MessageView key={msg.id} msg={msg} instant={i < baseline.n} />)}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+          {/* Soft edges. Plain overlays instead of mask-image, which would force the whole
+              scrolling surface through an offscreen pass on every streamed token. */}
+          <div aria-hidden className="fade-top pointer-events-none absolute inset-x-0 top-0 z-10 h-4" />
+          <div aria-hidden className="fade-bottom pointer-events-none absolute inset-x-0 bottom-0 z-10 h-6" />
         </div>
 
-        <div className="mx-auto flex w-full max-w-[720px] flex-col items-center pb-4">
+        <div className="mx-auto flex w-full max-w-[720px] shrink-0 flex-col items-center px-6 pt-2 pb-3">
           <Composer m={m} />
-          <span className="mt-3 text-[11px] text-faint">Runs entirely on this Mac</span>
+          <span aria-hidden={empty} className={`mt-2 h-4 text-[12px] leading-4 text-faint transition-opacity duration-300 ${empty ? 'opacity-0' : ''}`}>
+            Runs entirely on this Mac
+          </span>
         </div>
       </div>
 
       <SwipeToast key={m.toast?.n ?? 0} open={toastOpen} onClose={() => setToastOpen(false)}
-        title={m.toast?.text} background="#1C1C1E" color="#F1F1F3" fuseColor="rgba(247,247,245,0.5)"
-        width={340} radius={14} duration={4200} fuse="bottom" closeButton />
+        title={m.toast?.text} background="#1C1C1E" color="#F1F1F3" fuseColor="rgba(241,241,243,0.5)"
+        width={320} radius={16} duration={4200} fuse="bottom" closeButton
+        className="data-[inline=false]:top-[88px]! data-[inline=false]:right-6! data-[inline=false]:bottom-auto!" />
     </div>
   )
 }

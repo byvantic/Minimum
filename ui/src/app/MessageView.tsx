@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import ReactMarkdown from 'react-markdown'
+import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { Copy01Icon, Tick02Icon } from '@hugeicons/core-free-icons'
@@ -12,82 +12,212 @@ import { splitThinking, type Message } from './useMinimum'
 const ease = [0.22, 1, 0.36, 1] as const
 const INK = '#1C1C1E'
 
-export function MessageView({ msg }: { msg: Message }) {
-  if (msg.role === 'user') {
-    return (
-      <motion.div layout="position" className="flex justify-end"
-        initial={{ opacity: 0, y: 12, filter: 'blur(6px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-        transition={{ duration: 0.45, ease }}>
-        <div className="selectable max-w-[78%] whitespace-pre-wrap rounded-[20px] bg-text px-4 py-2.5 text-[15px] leading-relaxed text-[#f4f4f2] shadow-[0_10px_30px_-14px_rgba(0,0,0,0.45)]">
-          {msg.content}
-        </div>
-      </motion.div>
-    )
+/* ------------------------------------------------------------------ */
+/* Clipboard                                                           */
+/* ------------------------------------------------------------------ */
+
+// minimum:// is not a secure context in WKWebView, so navigator.clipboard may be missing.
+// execCopy is synchronous so it still runs inside the click's user gesture.
+function execCopy(text: string): boolean {
+  const prev = document.activeElement as HTMLElement | null
+  const ta = document.createElement('textarea')
+  ta.value = text
+  ta.setAttribute('readonly', '')
+  ta.style.cssText = 'position:fixed;top:0;left:-9999px;opacity:0;pointer-events:none'
+  document.body.appendChild(ta)
+  try {
+    ta.select()
+    return document.execCommand('copy')
+  } catch {
+    return false
+  } finally {
+    document.body.removeChild(ta)
+    prev?.focus?.()
   }
-  return <AssistantView msg={msg} />
 }
 
-function AssistantView({ msg }: { msg: Message }) {
-  const { thinking, answer, thinkingOpen } = splitThinking(msg.content)
+async function copyText(text: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      /* fall through to the legacy path */
+    }
+  }
+  return execCopy(text)
+}
+
+/* ------------------------------------------------------------------ */
+/* Markdown                                                            */
+/* ------------------------------------------------------------------ */
+
+// Hoisted so react-markdown keeps one processor and the anchor component keeps one identity
+// (an inline arrow would remount every <a> in the answer on each streamed delta).
+const REMARK = [remarkGfm]
+const DISALLOWED = ['img']
+const MD_COMPONENTS: Components = {
+  a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noreferrer" />,
+}
+
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/
+const REF_DEF = /^ {0,3}\[[^\]]+\]:\s*\S/m
+const LIST_MARKER = /^(?:[-*+]|\d{1,9}[.)])(?:\s|$)/
+
+/**
+ * Splits markdown at blank lines that sit outside a code fence and are followed by an unindented,
+ * non-list line, so every finished block can be memoised and only the last one re-parses per delta.
+ * Anything ambiguous (reference definitions, loose lists, indented continuations) stays in one block.
+ */
+function splitBlocks(src: string): string[] {
+  if (REF_DEF.test(src)) return [src]
+  const lines = src.split('\n')
+  const blocks: string[] = []
+  let start = 0
+  let fence: { ch: string; len: number } | null = null
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const m = FENCE.exec(line)
+    if (m && !(m[1][0] === '`' && m[2].includes('`') && !fence)) {
+      if (!fence) fence = { ch: m[1][0], len: m[1].length }
+      else if (m[1][0] === fence.ch && m[1].length >= fence.len && !m[2].trim()) fence = null
+      continue
+    }
+    if (fence || line.trim() !== '') continue
+    let j = i + 1
+    while (j < lines.length && lines[j].trim() === '') j++
+    if (j >= lines.length) break
+    if (/^\s/.test(lines[j]) || LIST_MARKER.test(lines[j])) continue
+    blocks.push(lines.slice(start, i).join('\n'))
+    start = j
+    i = j - 1
+  }
+  blocks.push(lines.slice(start).join('\n'))
+  return blocks.map((b) => b.replace(/\n+$/, '')).filter((b) => b.trim() !== '')
+}
+
+const MdBlock = memo(function MdBlock({ text }: { text: string }) {
+  return (
+    <ReactMarkdown remarkPlugins={REMARK} components={MD_COMPONENTS} disallowedElements={DISALLOWED}>
+      {text}
+    </ReactMarkdown>
+  )
+})
+
+const Markdown = memo(function Markdown({ text }: { text: string }) {
+  const blocks = useMemo(() => splitBlocks(text), [text])
+  return <>{blocks.map((b, i) => <MdBlock key={i} text={b} />)}</>
+})
+
+/* ------------------------------------------------------------------ */
+/* Messages                                                            */
+/* ------------------------------------------------------------------ */
+
+const STOP_NOTE: Record<number, string> = {
+  1: 'stopped',
+  2: 'length limit reached',
+  3: 'context full, start a new chat',
+  [-1]: 'interrupted',
+}
+
+/** `instant` skips the entrance, used when a saved conversation is opened. */
+export const MessageView = memo(function MessageView({ msg, instant = false }: { msg: Message; instant?: boolean }) {
+  return msg.role === 'user' ? <UserView msg={msg} instant={instant} /> : <AssistantView msg={msg} instant={instant} />
+})
+
+function UserView({ msg, instant }: { msg: Message; instant: boolean }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const enter = !instant
+  return (
+    <motion.div ref={ref} className="mt-10 flex justify-end first:mt-0"
+      initial={enter ? { opacity: 0, y: 12, filter: 'blur(6px)' } : false}
+      animate={enter ? { opacity: 1, y: 0, filter: 'blur(0px)' } : { opacity: 1, y: 0 }}
+      transition={{ duration: 0.45, ease }}
+      // Leave no permanent filter (own compositing layer) on a settled bubble.
+      onAnimationComplete={() => { if (ref.current) ref.current.style.filter = 'none' }}>
+      <div className="selectable max-w-[80%] whitespace-pre-wrap rounded-[20px] bg-text px-4 py-2.5 text-[15px] leading-6 text-panel shadow-[0_8px_24px_-12px_rgba(0,0,0,0.35)]">
+        {msg.content}
+      </div>
+    </motion.div>
+  )
+}
+
+const AssistantView = memo(function AssistantView({ msg, instant }: { msg: Message; instant: boolean }) {
+  const { thinking, answer, thinkingOpen: openRaw } = useMemo(() => splitThinking(msg.content), [msg.content])
   const [copied, setCopied] = useState(false)
-  const thoughtFor = msg.thinkEndedAt && msg.startedAt ? (msg.thinkEndedAt - msg.startedAt) / 1000 : undefined
-  const waiting = msg.streaming && !msg.content
+  const copyTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(copyTimer.current), [])
+
+  const streaming = !!msg.streaming
+  const waiting = streaming && !msg.content
+  // A reply that ended inside the reasoning block (stopped, error, unload) is settled, never "Thinking".
+  const live = streaming && (waiting || openRaw)
+  const spent = msg.thinkEndedAt && msg.startedAt
+    ? (msg.thinkEndedAt - msg.startedAt) / 1000
+    : openRaw && msg.stats ? msg.stats.seconds : undefined
   const status = msg.error ? 'failed' : msg.stats?.stopReason === 1 ? 'cancelled' : msg.stats ? 'done' : 'running'
+  const note = msg.stats ? STOP_NOTE[msg.stats.stopReason] : undefined
+
+  const onCopy = async () => {
+    if (!(await copyText(answer))) return
+    setCopied(true)
+    window.clearTimeout(copyTimer.current)
+    copyTimer.current = window.setTimeout(() => setCopied(false), 1400)
+  }
 
   return (
-    <motion.div layout="position" className="group relative"
-      initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, ease }}>
-      {waiting && (
-        <LatticeLoader label="Reading the conversation" status="working" pattern="ripple" grid={3} shape="round"
-          color={INK} cellSize={4} gap={2} fontSize={13.5} glow={false} showTimer />
-      )}
-
-      {thinking !== null && (
-        <div className="mb-3">
-          {thinkingOpen ? (
-            <LatticeLoader label="Thinking" status="working" pattern="ripple" grid={3} shape="round"
-              color={INK} cellSize={4} gap={2} fontSize={13.5} glow={false} showTimer />
-          ) : (
-            <ThoughtLine working={false} elapsed={thoughtFor} glyph="dot" color="#48484C" glyphColor={INK}
-              fontSize={13.5} collapsible={false} />
-          )}
+    <motion.div className="group relative mt-5 first:mt-0"
+      initial={instant ? false : { opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, ease }}>
+      {(live || thinking !== null) && (
+        <div className={answer ? 'mb-2' : undefined}>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div key={live ? 'live' : 'done'}
+              initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
+              {live ? (
+                <LatticeLoader label={waiting ? 'Reading the conversation' : 'Thinking'} status="working" pattern="ripple"
+                  grid={3} shape="round" color={INK} cellSize={4} gap={2} fontSize={13.5} glow={false} showTimer />
+              ) : (
+                <ThoughtLine working={false} elapsed={spent} showTimer={spent != null}
+                  doneLabel={openRaw ? (spent != null ? 'Stopped thinking after' : 'Stopped thinking') : undefined}
+                  glyph="dot" color="#48484C" glyphColor={INK} fontSize={13.5} collapsible={false} />
+              )}
+            </motion.div>
+          </AnimatePresence>
         </div>
       )}
 
       {answer && (
         <div className="md selectable">
-          <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: (p) => <a {...p} target="_blank" rel="noreferrer" /> }}>
-            {answer}
-          </ReactMarkdown>
+          <Markdown text={answer} />
           {msg.streaming && <span className="caret" />}
         </div>
       )}
 
       {msg.error && (
-        <div className="mt-2 rounded-xl border border-red-900/15 bg-red-900/[0.04] px-3 py-2 text-[13.5px] text-red-900/80">{msg.error}</div>
+        <div role="alert" className="mt-2 rounded-xl border border-line-2 bg-black/[0.04] px-3 py-2 text-[13px] leading-5 text-text">
+          {msg.error}
+        </div>
       )}
 
-      <AnimatePresence>
-        {(msg.stats || msg.error) && (
-          <motion.div initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.05, duration: 0.35 }}
-            className="mt-3 flex items-center gap-3 font-mono text-[11px] text-faint">
-            <StatusMark status={status} strike={false} size={14} strokeWidth={1.6} color={INK} doneColor="#1C1C1E" errorColor="#1C1C1E" fontSize={11}
-              label={msg.stats ? <span className="text-dim">{msg.stats.tps.toFixed(1)} tok/s</span> : 'failed'} />
-            {msg.stats && <>
-              <span>{msg.stats.tokens} tokens</span>
-              <span>{msg.stats.seconds.toFixed(1)}s</span>
-              {msg.stats.stopReason === 1 && <span>stopped</span>}
-            </>}
-            {answer && (
-              <button onClick={() => { navigator.clipboard?.writeText(answer); setCopied(true); setTimeout(() => setCopied(false), 1200) }}
-                className="ml-1 flex items-center gap-1 rounded-md px-1.5 py-0.5 opacity-0 transition-opacity hover:bg-black/5 hover:text-text group-hover:opacity-100">
-                <HugeiconsIcon icon={copied ? Tick02Icon : Copy01Icon} size={12} className={copied ? 'text-ok' : ''} />
-                {copied ? 'Copied' : 'Copy'}
-              </button>
-            )}
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {(msg.stats || msg.error) && (
+        <motion.div initial={instant ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.05, duration: 0.35 }}
+          className="mt-3 flex min-h-6 flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[12px] leading-4 text-faint">
+          <StatusMark status={status} strike={false} size={16} strokeWidth={1.6} color={INK} fontSize={12}
+            label={msg.stats ? <span className="text-dim">{msg.stats.tps.toFixed(1)} tok/s</span> : 'failed'} />
+          {msg.stats && <>
+            <span>{msg.stats.tokens} tokens</span>
+            <span>{msg.stats.seconds.toFixed(1)}s</span>
+            {note && <span>{note}</span>}
+          </>}
+          {answer && !msg.streaming && (
+            <button type="button" onClick={onCopy} aria-label={copied ? 'Copied' : 'Copy reply'}
+              className={`ml-auto -mr-2 flex h-6 items-center gap-1 rounded-md px-2 transition-opacity hover:bg-black/5 hover:text-text focus-visible:bg-black/5 focus-visible:opacity-100 focus-visible:outline-none group-hover:opacity-100 ${copied ? 'opacity-100' : 'opacity-0'}`}>
+              <HugeiconsIcon icon={copied ? Tick02Icon : Copy01Icon} size={12} className={copied ? 'text-ok' : ''} />
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+          )}
+        </motion.div>
+      )}
     </motion.div>
   )
-}
+})

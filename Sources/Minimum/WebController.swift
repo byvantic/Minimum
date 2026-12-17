@@ -7,20 +7,24 @@ import UniformTypeIdentifiers
 private let debugEvents = ProcessInfo.processInfo.environment["MINIMUM_DEBUG"] != nil
 
 final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
+    private static let appURL = URL(string: "minimum://app/index.html")!
+
     let webView: WKWebView
     private let engine: Engine
     private let recorder = Recorder()
     private var activeRequest: String?
     private var lastLevelSent = Date.distantPast
+    /// Bumped on every mic start, stop and cancel. A microphone-permission answer that arrives late
+    /// (the system prompt takes focus, so the pill cancels first) is ignored instead of starting a ghost recording.
+    private var micToken = 0
 
     init(engine: Engine) {
         self.engine = engine
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(BundleSchemeHandler(), forURLScheme: "minimum")
-        config.preferences.setValue(true, forKey: "developerExtrasEnabled")
         let content = WKUserContentController()
         config.userContentController = content
-        webView = WKWebView(frame: .zero, configuration: config)
+        webView = MinimumWebView(frame: .zero, configuration: config)
         super.init()
 
         content.add(WeakHandler(self), name: "minimum")
@@ -38,7 +42,8 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         webView.uiDelegate = self
         webView.setValue(false, forKey: "drawsBackground")
         webView.allowsMagnification = false
-        webView.load(URLRequest(url: URL(string: "minimum://app/index.html")!))
+        webView.isInspectable = debugEvents          // Web Inspector only for development runs
+        webView.load(URLRequest(url: Self.appURL))
 
         engine.onState = { [weak self] s in self?.emit("state", ["llm": s.rawValue]) }
         recorder.onLevel = { [weak self] level in
@@ -48,6 +53,28 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             self.lastLevelSent = now
             self.emit("micLevel", ["level": level])
         }
+        // The two-minute limit or a changed input device ends the take; transcribe what was captured.
+        recorder.onAutoStop = { [weak self] in
+            guard let self, self.recorder.isRecording else { return }
+            self.micToken += 1
+            self.finishRecording()
+        }
+    }
+
+    /// Called on quit: makes sure the microphone is released before the app goes away.
+    func stopRecordingIfNeeded() {
+        micToken += 1
+        if recorder.isRecording { _ = recorder.stop() }
+    }
+
+    /// Asks the interface to open a new conversation (File menu, ⌘N).
+    func newConversation() {
+        let js = """
+        (function(){var t=window.__minimumTest;
+        if(t&&t.newChat){t.newChat()}
+        else{window.dispatchEvent(new KeyboardEvent('keydown',{key:'n',metaKey:true,bubbles:true,cancelable:true}))}})();
+        """
+        webView.evaluateJavaScript(js)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -64,13 +91,29 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         }
     }
 
-    // Open external links in the user's browser rather than inside the app.
+    // The window only ever shows the bundled interface. A dropped file, a script-driven location change
+    // or a stray link must not replace it; web links and mail links open in the user's own apps instead.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        if let url = action.request.url, url.scheme != "minimum", action.navigationType == .linkActivated {
-            NSWorkspace.shared.open(url)
-            decisionHandler(.cancel); return
+        guard let url = action.request.url else { decisionHandler(.cancel); return }
+        switch url.scheme?.lowercased() {
+        case "minimum":
+            decisionHandler(.allow)
+        case "about" where url.absoluteString == "about:blank":
+            decisionHandler(.allow)
+        case "http", "https", "mailto":
+            if action.navigationType == .linkActivated { NSWorkspace.shared.open(url) }
+            decisionHandler(.cancel)
+        default:
+            decisionHandler(.cancel)
         }
-        decisionHandler(.allow)
+    }
+
+    // If WebKit's content process is killed (memory pressure with the model resident), bring the
+    // interface back instead of leaving a blank window. The page re-sends hello and loadChats on load.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        engine.stop()
+        stopRecordingIfNeeded()
+        webView.load(URLRequest(url: Self.appURL))
     }
 
     // MARK: - Native → JS
@@ -99,12 +142,15 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
                 "model": Engine.modelName,
                 "quant": Engine.quant,
                 "modelBytes": Engine.modelBytes,
-                "context": 16384,
+                "context": Engine.contextTokens,
             ])
         case "load":
             engine.load { [weak self] result in
                 switch result {
-                case .success(let secs): self?.emit("loaded", ["seconds": secs, "context": self?.engine.contextSize ?? 0])
+                case .success(let secs):
+                    if secs > 0 { self?.emit("loaded", ["seconds": secs, "context": self?.engine.contextSize ?? 0]) }
+                    // 0 means it was already loaded or loading: just re-sync the interface with the truth.
+                    else if let self { self.emit("state", ["llm": self.engine.state.rawValue]) }
                 case .failure(let e): self?.emit("error", ["message": e.localizedDescription])
                 }
             }
@@ -118,34 +164,47 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             if let data = body["data"] as? String { ChatStore.save(data) }
         case "generate":
             generate(body)
+        case "title":
+            title(body)
         case "micStart":
+            micToken += 1
+            let token = micToken
             Recorder.requestAccess { [weak self] ok in
-                guard let self else { return }
+                // Stopped or cancelled while the permission prompt was open: don't start now.
+                guard let self, token == self.micToken else { return }
                 guard ok else {
                     self.emit("micError", ["message": "Microphone access is off. Turn it on for Minimum in System Settings › Privacy & Security › Microphone."])
                     return
                 }
+                self.engine.preloadSpeech()
                 do { try self.recorder.start(); self.emit("micState", ["recording": true]) }
                 catch { self.emit("micError", ["message": error.localizedDescription]) }
             }
         case "micStop":
-            let pcm = recorder.stop()
-            emit("micState", ["recording": false, "transcribing": true])
-            // Skip clips that are too short or silent: whisper invents words for silence.
-            let peak = pcm.reduce(Float(0)) { max($0, abs($1)) }
-            guard pcm.count > 16_000 / 4, peak > 0.015 else {
-                emit("transcript", ["text": ""]); return
-            }
-            engine.transcribe(pcm) { [weak self] result in
-                switch result {
-                case .success(let text): self?.emit("transcript", ["text": text])
-                case .failure(let e): self?.emit("micError", ["message": e.localizedDescription])
-                }
-            }
+            micToken += 1
+            // Nothing was recording (the permission prompt was still open): just reset the pill.
+            guard recorder.isRecording else { emit("micState", ["recording": false, "transcribing": false]); return }
+            finishRecording()
         case "micCancel":
+            micToken += 1
             _ = recorder.stop()
             emit("micState", ["recording": false])
         default: break
+        }
+    }
+
+    /// Ends the take and sends it to whisper. Silence is never transcribed: whisper invents words for it.
+    private func finishRecording() {
+        let pcm = recorder.stop()
+        emit("micState", ["recording": false, "transcribing": true])
+        guard pcm.count > 16_000 / 4, Recorder.containsSpeech(pcm) else {
+            emit("transcript", ["text": ""]); return
+        }
+        engine.transcribe(pcm) { [weak self] result in
+            switch result {
+            case .success(let text): self?.emit("transcript", ["text": text])
+            case .failure(let e): self?.emit("micError", ["message": e.localizedDescription])
+            }
         }
     }
 
@@ -201,6 +260,39 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     }
 }
 
+extension WebController {
+    /// Names a new conversation in at most five words from its first question. Runs without thinking, after the reply.
+    fileprivate func title(_ body: [String: Any]) {
+        guard let chatId = body["chatId"] as? String, let text = body["text"] as? String,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let question = String(text.prefix(1200))
+        let messages: [(role: String, content: String)] = [
+            ("system", "You name conversations. Reply with a title of two to five words in Title Case. No quotes, no emoji, no full stop, nothing else."),
+            ("user", "Name a conversation that starts with this message:\n\n\(question)")
+        ]
+        let out = PieceBuffer()
+        engine.generate(messages: messages, temperature: 0.3, maxTokens: 24, thinkBudget: 0, onPiece: { piece, n, ms in
+            out.append(piece, tokens: n, ms: ms)
+        }, completion: { [weak self] result in
+            guard case .success = result else { return }
+            let name = Self.cleanTitle(out.drain().0)
+            guard !name.isEmpty else { return }
+            DispatchQueue.main.async { self?.emit("title", ["chatId": chatId, "title": name]) }
+        })
+    }
+
+    static func cleanTitle(_ raw: String) -> String {
+        var s = raw
+        if let r = s.range(of: "</think>") { s = String(s[r.upperBound...]) }
+        s = s.replacingOccurrences(of: "<think>", with: "")
+        let line = s.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
+        var t = line.replacingOccurrences(of: #"^(title|conversation title)\s*:\s*"#, with: "", options: [.regularExpression, .caseInsensitive])
+        t = t.replacingOccurrences(of: #"[*_#`"“”‘’]"#, with: "", options: .regularExpression)
+        t = t.trimmingCharacters(in: CharacterSet(charactersIn: " .!?:;,-–—'"))
+        return t.split(separator: " ").prefix(5).joined(separator: " ")
+    }
+}
+
 private final class PieceBuffer {
     private var text = ""
     private var tokens = 0
@@ -219,11 +311,31 @@ private final class WeakHandler: NSObject, WKScriptMessageHandler {
     }
 }
 
+/// A web view without the browser furniture: no Reload, Back or Forward in the right-click menu
+/// (Reload would reset the interface mid-reply), and no Inspect Element outside development runs.
+private final class MinimumWebView: WKWebView {
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        var hidden: Set<String> = ["WKMenuItemIdentifierReload", "WKMenuItemIdentifierGoBack", "WKMenuItemIdentifierGoForward"]
+        if !debugEvents { hidden.insert("WKMenuItemIdentifierInspectElement") }
+        for item in menu.items.reversed() where hidden.contains(item.identifier?.rawValue ?? "") {
+            menu.removeItem(item)
+        }
+    }
+}
+
 /// Serves Contents/Resources/ui/* for minimum://app/...
 final class BundleSchemeHandler: NSObject, WKURLSchemeHandler {
+    /// Nothing may be fetched from the network: scripts can't connect out, and images, audio and video
+    /// load only from the bundle (or inline). This also stops a model-written ![](https://...) from leaking text.
+    private static let csp = "connect-src minimum:; img-src minimum: data: blob:; media-src minimum: data: blob:; "
+        + "frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'self'"
+
     private lazy var root: URL = {
-        if let r = Bundle.main.resourceURL?.appendingPathComponent("ui"),
-           FileManager.default.fileExists(atPath: r.appendingPathComponent("index.html").path) { return r }
+        let bundled = Bundle.main.resourceURL?.appendingPathComponent("ui")
+        if let r = bundled, FileManager.default.fileExists(atPath: r.appendingPathComponent("index.html").path) { return r }
+        // A shipped .app never falls back to the source tree: a broken bundle should fail loudly.
+        if Engine.isPackaged { return bundled ?? URL(fileURLWithPath: "/nonexistent/ui") }
         return URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("ui/dist")
     }()
@@ -233,14 +345,15 @@ final class BundleSchemeHandler: NSObject, WKURLSchemeHandler {
         var path = url.path
         if path.isEmpty || path == "/" { path = "/index.html" }
         let file = root.appendingPathComponent(String(path.dropFirst())).standardizedFileURL
-        guard file.path.hasPrefix(root.standardizedFileURL.path),
+        guard file.path.hasPrefix(root.standardizedFileURL.path + "/"),
               let data = try? Data(contentsOf: file) else {
             task.didFailWithError(URLError(.fileDoesNotExist)); return
         }
         let mime = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
         let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
                                        headerFields: ["Content-Type": mime, "Content-Length": "\(data.count)",
-                                                      "Cache-Control": "no-cache"])!
+                                                      "Cache-Control": "no-cache",
+                                                      "Content-Security-Policy": Self.csp])!
         task.didReceive(response)
         task.didReceive(data)
         task.didFinish()
@@ -250,18 +363,41 @@ final class BundleSchemeHandler: NSObject, WKURLSchemeHandler {
 }
 
 /// Conversations live in ~/Library/Application Support/Minimum/conversations.json.
+/// Every read and write goes through one serial queue, so a load always sees the newest save.
 enum ChatStore {
-    static var url: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Minimum", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("conversations.json")
-    }
-    static func load() -> String {
-        (try? String(contentsOf: url, encoding: .utf8)) ?? "[]"
-    }
     private static let queue = DispatchQueue(label: "minimum.store")
-    static func save(_ json: String) {
-        queue.async { try? json.write(to: url, atomically: true, encoding: .utf8) }
+    private static let dir: URL = {
+        let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Minimum", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+    private static var url: URL { dir.appendingPathComponent("conversations.json") }
+
+    private static func log(_ s: String) {
+        FileHandle.standardError.write("ChatStore: \(s)\n".data(using: .utf8)!)
     }
+
+    static func load() -> String {
+        queue.sync {
+            guard let data = try? Data(contentsOf: url), !data.isEmpty else { return "[]" }
+            if let root = try? JSONSerialization.jsonObject(with: data), root is [Any],
+               let text = String(data: data, encoding: .utf8) { return text }
+            // Damaged file: keep the bytes beside it so the next save can't overwrite the only copy.
+            let aside = dir.appendingPathComponent("conversations.corrupt-\(Int(Date().timeIntervalSince1970)).json")
+            do { try FileManager.default.moveItem(at: url, to: aside); log("damaged conversations.json kept as \(aside.lastPathComponent)") }
+            catch { log("damaged conversations.json could not be set aside: \(error.localizedDescription)") }
+            return "[]"
+        }
+    }
+
+    static func save(_ json: String) {
+        queue.async {
+            do { try json.write(to: url, atomically: true, encoding: .utf8) }
+            catch { log("could not save conversations: \(error.localizedDescription)") }
+        }
+    }
+
+    /// Waits for pending saves. Called on quit so the last reply isn't lost.
+    static func flush() { queue.sync {} }
 }

@@ -86,9 +86,9 @@ const HoldButton: React.FC<HoldButtonProps> = ({
   doneLabel = 'Deleted',
   icon = null,
   doneIcon = null,
-  backgroundColor = '#27272a',
-  fillColor = '#dc3745',
-  textColor = '#f5f5f5',
+  backgroundColor = 'rgba(28,28,30,0.06)',
+  fillColor = '#1C1C1E',
+  textColor = '#48484C',
   fillTextColor = '#ffffff',
   size = 'md',
   radius = 14,
@@ -290,7 +290,7 @@ const HoldButton: React.FC<HoldButtonProps> = ({
         {children}
       </span>
       <span
-        className={`${LABEL_SPAN} opacity-0 blur-[2px] [transform:translateY(3px)] group-data-[phase=done]:[transform:translateY(0)] group-data-[phase=done]:opacity-100 group-data-[phase=done]:blur-0`}
+        className={`${LABEL_SPAN} opacity-0 blur-[2px] [transform:translateY(3px)] group-data-[phase=done]:[transform:translateY(0)] group-data-[phase=done]:opacity-100 group-data-[phase=done]:blur-none`}
         aria-hidden={phase !== 'done'}
       >
         {doneIcon ? <span className="inline-flex flex-none [&>svg]:block">{doneIcon}</span> : null}
@@ -302,8 +302,8 @@ const HoldButton: React.FC<HoldButtonProps> = ({
   const cssVars = {
     '--hb-radius': `${radius}px`,
     '--hb-bg': backgroundColor,
-    '--hb-shadow':
-      'inset 0 1px 0 light-dark(#ffffff17, transparent), inset 0 0 0 1px light-dark(color-mix(in srgb, var(--hb-text) 7%, transparent), transparent), 0 2px 3px #0000000a',
+    // Flat hairline, no raised plate: every other surface in the sidebar is flat.
+    '--hb-shadow': 'inset 0 0 0 1px color-mix(in srgb, var(--hb-text) 8%, transparent)',
     '--hb-glow': 'var(--hb-shadow), 0 5px 16px -4px color-mix(in srgb, var(--hb-fill) 42%, transparent)',
     '--hb-fill': fillColor,
     '--hb-text': textColor,
@@ -330,6 +330,8 @@ const HoldButton: React.FC<HoldButtonProps> = ({
       aria-live="polite"
       style={cssVars}
       onPointerDown={handlePointerDown}
+      // WebKit on macOS moves focus off a clicked button during mousedown; that blur would cancel the hold.
+      onMouseDown={e => e.preventDefault()}
       onPointerMove={handlePointerMove}
       onPointerUp={e => endPointer(e)}
       onPointerCancel={e => endPointer(e, { drifted: true })}

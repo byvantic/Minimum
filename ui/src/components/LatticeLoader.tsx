@@ -90,19 +90,7 @@ const LIT: Record<number, string> = {
   35: 'animate-[lattice-on-35_var(--ll-cycle)_infinite]',
   25: 'animate-[lattice-on-25_var(--ll-cycle)_infinite]'
 };
-const STYLE = `
-@keyframes lattice-on { 0%, 100% { opacity: var(--ll-idle); transform: scale(0.78); } 18%, 42% { opacity: var(--ll-peak); transform: scale(1); } 62% { opacity: var(--ll-idle); transform: scale(0.78); } }
-@keyframes lattice-on-45 { 0%, 100% { opacity: var(--ll-idle); transform: scale(0.78); } 13%, 31% { opacity: var(--ll-peak); transform: scale(1); } 45% { opacity: var(--ll-idle); transform: scale(0.78); } }
-@keyframes lattice-on-35 { 0%, 100% { opacity: var(--ll-idle); transform: scale(0.78); } 10%, 24% { opacity: var(--ll-peak); transform: scale(1); } 35% { opacity: var(--ll-idle); transform: scale(0.78); } }
-@keyframes lattice-on-25 { 0%, 100% { opacity: var(--ll-idle); transform: scale(0.78); } 7%, 17% { opacity: var(--ll-peak); transform: scale(1); } 25% { opacity: var(--ll-idle); transform: scale(0.78); } }
-@media (prefers-reduced-motion: reduce) {
-  .ll-run { --ll-peak: 0.7; }
-  .ll-run > span { animation: none !important; opacity: 0.7; }
-  .ll-mark { transform: none !important; }
-  .ll-text { filter: none !important; }
-  .ll-root span { transition: none !important; }
-}
-`;
+// The lattice keyframes and the reduced-motion rules live in index.css, so instances do not each inject a <style> node.
 const fmt = (ds: number) =>
   ds < 600 ? `${(ds / 10).toFixed(1)}s` : `${Math.floor(ds / 600)}m ${((ds % 600) / 10).toFixed(1)}s`;
 const spoken = (ds: number) =>
@@ -119,8 +107,8 @@ const LatticeLoader: React.FC<LatticeLoaderProps> = ({
   grid = 3,
   shape = 'round',
   color = 'currentColor',
-  doneColor = '#22c55e',
-  errorColor = '#ef4444',
+  doneColor = '#1C1C1E',
+  errorColor = '#1C1C1E',
   cellSize = 6,
   gap = 2,
   fontSize = 14,
@@ -198,7 +186,6 @@ const LatticeLoader: React.FC<LatticeLoaderProps> = ({
         } as CSSProperties
       }
     >
-      <style>{STYLE}</style>
       <span className="grid shrink-0" aria-hidden="true">
         <span className="ll-run [grid-area:1/1] grid [grid-template-columns:repeat(var(--ll-n),var(--ll-cell))] [gap:var(--ll-gap)] [transition:opacity_200ms_ease] group-data-[status=done]:opacity-0 group-data-[status=error]:opacity-0 group-data-[status=done]:[&>span]:[animation-play-state:paused] group-data-[status=error]:[&>span]:[animation-play-state:paused]">
           {pat.cells.map((unit, i) => (
@@ -227,19 +214,19 @@ const LatticeLoader: React.FC<LatticeLoaderProps> = ({
       </span>
       <span className="inline-grid font-medium tracking-[-0.015em]" aria-hidden="true">
         <span
-          className="ll-text [grid-area:1/1] self-center whitespace-nowrap opacity-0 [filter:blur(2px)] [transition:opacity_200ms_ease,filter_200ms_ease] data-[active]:opacity-100 data-[active]:[filter:blur(0)]"
+          className="ll-text [grid-area:1/1] self-center whitespace-nowrap opacity-0 [filter:blur(2px)] [transition:opacity_200ms_ease,filter_200ms_ease] data-[active]:opacity-100 data-[active]:[filter:none]"
           data-active={status === 'working' ? '' : undefined}
         >
           {label}
         </span>
         <span
-          className="ll-text [grid-area:1/1] self-center whitespace-nowrap opacity-0 [filter:blur(2px)] [transition:opacity_200ms_ease,filter_200ms_ease] data-[active]:opacity-100 data-[active]:[filter:blur(0)]"
+          className="ll-text [grid-area:1/1] self-center whitespace-nowrap opacity-0 [filter:blur(2px)] [transition:opacity_200ms_ease,filter_200ms_ease] data-[active]:opacity-100 data-[active]:[filter:none]"
           data-active={status === 'done' ? '' : undefined}
         >
           {doneLabel}
         </span>
         <span
-          className="ll-text [grid-area:1/1] self-center whitespace-nowrap opacity-0 [filter:blur(2px)] [transition:opacity_200ms_ease,filter_200ms_ease] data-[active]:opacity-100 data-[active]:[filter:blur(0)]"
+          className="ll-text [grid-area:1/1] self-center whitespace-nowrap opacity-0 [filter:blur(2px)] [transition:opacity_200ms_ease,filter_200ms_ease] data-[active]:opacity-100 data-[active]:[filter:none]"
           data-active={status === 'error' ? '' : undefined}
         >
           {errorLabel}

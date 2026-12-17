@@ -169,12 +169,12 @@ export default function SignalOrb({
   state = 'thinking',
   level,
   size = 204,
-  color = '#2852f5',
-  highlight = '#7ec9ff',
+  color = '#303032',
+  highlight = '#D2D2D6',
   speed = 1,
   intensity = 1,
   sensitivity = 1,
-  followPointer = true,
+  followPointer = false,
   paused = false,
   onClick,
   ariaLabel,
@@ -221,6 +221,12 @@ export default function SignalOrb({
       if (!visible || !program) return;
       const opts = settings.current;
       const still = media.matches || opts.paused;
+      // Cap at ~30 fps: the orb is ambient, and an uncapped fragment shader on ProMotion
+      // would compete with Metal for the GPU while the model loads or prefills.
+      if (!still && previous && now - previous < 30) {
+        frame = requestAnimationFrame(paint);
+        return;
+      }
       const dt = previous ? Math.min(0.05, (now - previous) / 1000) : 0.016;
       const freeze = opts.paused && previous !== 0 && last.state === opts.state && last.level === opts.level;
       const k = still ? Number(!freeze) : 1 - Math.exp(-dt * 7.5);

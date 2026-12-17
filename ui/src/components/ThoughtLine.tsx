@@ -44,10 +44,7 @@ const spoken = (ds: number) =>
     ? `${(ds / 10).toFixed(1)} seconds`
     : `${Math.floor(ds / 600)} minutes ${((ds % 600) / 10).toFixed(1)} seconds`;
 
-const STYLE = `
-@keyframes thought-line-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
-@keyframes thought-line-shimmer { to { background-position: -125% 0; } }
-`;
+// The thought-line keyframes live in index.css, so instances do not each inject a <style> node.
 
 const ThoughtLine: React.FC<ThoughtLineProps> = ({
   label = 'Thinking…',
@@ -232,7 +229,7 @@ const ThoughtLine: React.FC<ThoughtLineProps> = ({
       <span ref={stackRef} className="inline-grid" aria-hidden="true">
         <span
           ref={workRef}
-          className="w-max opacity-0 [grid-area:1/1] [filter:blur(var(--tl-blur))] [transition:opacity_var(--tl-settle)_cubic-bezier(0.23,1,0.32,1),filter_var(--tl-settle)_cubic-bezier(0.23,1,0.32,1)] data-[active]:opacity-100 data-[active]:[filter:blur(0)] motion-reduce:[filter:none]! motion-reduce:[transition:opacity_var(--tl-settle)_ease]"
+          className="w-max opacity-0 [grid-area:1/1] [filter:blur(var(--tl-blur))] [transition:opacity_var(--tl-settle)_cubic-bezier(0.23,1,0.32,1),filter_var(--tl-settle)_cubic-bezier(0.23,1,0.32,1)] data-[active]:opacity-100 data-[active]:[filter:none] motion-reduce:[filter:none]! motion-reduce:[transition:opacity_var(--tl-settle)_ease]"
           data-active={isWorking ? '' : undefined}
         >
           <span
@@ -245,7 +242,7 @@ const ThoughtLine: React.FC<ThoughtLineProps> = ({
         </span>
         <span
           ref={doneRef}
-          className="w-max opacity-0 [grid-area:1/1] [filter:blur(var(--tl-blur))] [transition:opacity_var(--tl-settle)_cubic-bezier(0.23,1,0.32,1),filter_var(--tl-settle)_cubic-bezier(0.23,1,0.32,1)] data-[active]:opacity-80 data-[active]:[filter:blur(0)] motion-reduce:[filter:none]! motion-reduce:[transition:opacity_var(--tl-settle)_ease]"
+          className="w-max opacity-0 [grid-area:1/1] [filter:blur(var(--tl-blur))] [transition:opacity_var(--tl-settle)_cubic-bezier(0.23,1,0.32,1),filter_var(--tl-settle)_cubic-bezier(0.23,1,0.32,1)] data-[active]:opacity-80 data-[active]:[filter:none] motion-reduce:[filter:none]! motion-reduce:[transition:opacity_var(--tl-settle)_ease]"
           data-active={isWorking ? undefined : ''}
         >
           {renderLabel ? renderLabel(doneText, false) : doneText}
@@ -294,7 +291,6 @@ const ThoughtLine: React.FC<ThoughtLineProps> = ({
         } as CSSProperties
       }
     >
-      <style>{STYLE}</style>
       {collapsible ? (
         <button
           type="button"

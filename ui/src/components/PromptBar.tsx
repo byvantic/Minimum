@@ -65,7 +65,8 @@ export interface PromptBarProps {
   defaultEffort?: string;
   onEffortChange?: (effort: string) => void;
   busy?: boolean;
-  onSend?: (text: string, detail: PromptBarSendDetail) => void;
+  /** Return `false` to refuse the turn: the draft and attachments are kept. */
+  onSend?: (text: string, detail: PromptBarSendDetail) => void | boolean;
   onStop?: () => void;
   onAttach?: () => string | string[] | void | Promise<string | string[] | void>;
   onDictate?: () => string | void | Promise<string | void>;
@@ -197,8 +198,8 @@ void main(){
   float light = 0.23 + f * 0.72 + shine + 0.085 * lens;
   light *= exp(-z * 1.72) * (1.4 + power * 0.84);
   float bloom = smoothstep(0.64, 2.1, light);
-  vec3 c = mix(accent * vec3(0.58,0.32,0.9), accent, smoothstep(0.0,0.6,light));
-  c = mix(c, vec3(0.88,0.82,1.0), bloom);
+  vec3 c = mix(accent * 0.55, accent, smoothstep(0.0,0.6,light));
+  c = mix(c, vec3(0.9), bloom);
   float alpha = (1.0 - exp(-light * 1.35)) * (1.0 - smoothstep(0.18, 0.79, y));
   alpha *= 1.0 - 0.56 * smoothstep(0.055, 0.25, y);
   alpha += (grain(gl_FragCoord.xy)-0.5) * 0.12 * smoothstep(0.0,0.18,alpha);
@@ -275,10 +276,10 @@ const PromptBar: React.FC<PromptBarProps> = ({
   insert,
   hidePlus = false,
   onCommand,
-  background = '#19191b',
-  color = '#fafafa',
-  menuBackground = '#19191b',
-  sparkColor = '#905bff',
+  background = '#ffffff',
+  color = '#1C1C1E',
+  menuBackground = '#ffffff',
+  sparkColor = '#8A8A8E',
   sparkBoost = 1,
   width = 448,
   radius = 22,
@@ -318,7 +319,9 @@ const PromptBar: React.FC<PromptBarProps> = ({
 
   const model = models.find(m => m.key === modelKey) ?? models[0];
   const menuId = useId();
-  const token = dismissed || modelOpen || effortOpen ? null : parseToken(draft);
+  const parsed = dismissed || modelOpen || effortOpen ? null : parseToken(draft);
+  const token =
+    parsed && (parsed.kind === 'slash' ? parsed.start === 0 && commands.length > 0 : sources.length > 0) ? parsed : null;
   const open = plusOpen
     ? 'at'
     : (token?.kind ?? (modelOpen ? 'model' : effortOpen && efforts.length ? 'effort' : null));
@@ -471,7 +474,7 @@ const PromptBar: React.FC<PromptBarProps> = ({
       time = gl.getUniformLocation(program, 'time');
       power = gl.getUniformLocation(program, 'power');
       const rgb = getComputedStyle(canvas).color.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-      const [r, g, b] = rgb ? rgb.slice(1).map(Number) : [144, 91, 255];
+      const [r, g, b] = rgb ? rgb.slice(1).map(Number) : [138, 138, 142];
       gl.uniform3f(gl.getUniformLocation(program, 'accent'), r / 255, g / 255, b / 255);
       sync();
     };
@@ -568,7 +571,11 @@ const PromptBar: React.FC<PromptBarProps> = ({
 
   const send = () => {
     if (!canSend || busy) return;
-    latest.current.onSend?.(draft.trim(), { attachments, model, effort: level });
+    const accepted = latest.current.onSend?.(draft.trim(), { attachments, model, effort: level });
+    if (accepted === false) {
+      focusInput();
+      return;
+    }
     setDraft('');
     setAttachments([]);
     setDismissed(false);
@@ -655,7 +662,7 @@ const PromptBar: React.FC<PromptBarProps> = ({
           '--pb-accent': maxed ? 'color-mix(in srgb, var(--pb-spark) 62%, var(--pb-ink))' : color,
           '--pb-fade': `${LIGHT_DURATION}ms cubic-bezier(0.32, 0, 0.18, 1)`,
           '--pb-fill':
-            'linear-gradient(110deg, color-mix(in srgb, var(--pb-spark) 72%, #221153), var(--pb-spark) 40%, color-mix(in srgb, var(--pb-spark) 75%, white) 60%, var(--pb-spark) 75%, color-mix(in srgb, var(--pb-spark) 68%, #221153))',
+            'linear-gradient(110deg, color-mix(in srgb, var(--pb-spark) 72%, #0B0B0C), var(--pb-spark) 40%, color-mix(in srgb, var(--pb-spark) 75%, white) 60%, var(--pb-spark) 75%, color-mix(in srgb, var(--pb-spark) 68%, #0B0B0C))',
           '--pb-press': pressScale
         } as CSSProperties
       }
@@ -668,20 +675,20 @@ const PromptBar: React.FC<PromptBarProps> = ({
           id={menuId}
           role={open === 'effort' ? 'dialog' : list.length ? 'listbox' : 'status'}
           aria-label={
-            open === 'at' ? 'Sources' : open === 'slash' ? 'Commands' : open === 'model' ? 'Models' : 'Effort'
+            open === 'at' ? 'Sources' : open === 'slash' ? 'Commands' : open === 'model' ? 'Models' : 'Response style'
           }
           data-kind={open}
         >
           {open === 'effort' ? (
             <>
-              <div className="truncate text-center text-[15px] font-[550] leading-[21px] tracking-[-0.02em] [color:var(--pb-accent)] motion-safe:[transition:color_var(--pb-fade)] [&>span]:block motion-safe:[&>span]:[animation:prompt-bar-pop_150ms_cubic-bezier(0.23,1,0.32,1)_both]">
+              <div className="truncate text-center text-[15px] font-medium leading-[21px] tracking-[-0.02em] [color:var(--pb-accent)] motion-safe:[transition:color_var(--pb-fade)] [&>span]:block motion-safe:[&>span]:[animation:prompt-bar-pop_150ms_cubic-bezier(0.23,1,0.32,1)_both]">
                 <span key={level}>{level}</span>
               </div>
               <div
                 className="group/track relative h-11 mt-1 cursor-pointer outline-none touch-none select-none [-webkit-tap-highlight-color:transparent]"
                 role="slider"
                 tabIndex={0}
-                aria-label="Reasoning effort"
+                aria-label="Response style"
                 aria-valuemin={0}
                 aria-valuemax={efforts.length - 1}
                 aria-valuenow={effortIndex}
@@ -780,7 +787,7 @@ const PromptBar: React.FC<PromptBarProps> = ({
       ) : null}
 
       <div
-        className="relative isolate flex cursor-text flex-col gap-[18px] px-2.5 pt-4 pb-2.5 shadow-[inset_0_0_0_1px_light-dark(color-mix(in_srgb,var(--pb-ink)_8%,transparent),transparent),inset_0_1px_0_light-dark(rgb(255_255_255/5%),transparent),0_1px_2px_rgb(0_0_0/8%),0_6px_16px_-6px_rgb(0_0_0/16%)] has-[textarea:focus-visible]:[outline:1px_solid_color-mix(in_srgb,var(--pb-ink)_10%,transparent)] has-[textarea:focus-visible]:-outline-offset-1 [background:var(--pb-bg)] [border-radius:var(--pb-radius)]"
+        className="relative isolate flex cursor-text flex-col gap-3 px-2.5 pt-4 pb-2.5 shadow-[inset_0_0_0_1px_light-dark(color-mix(in_srgb,var(--pb-ink)_8%,transparent),transparent),inset_0_1px_0_light-dark(rgb(255_255_255/5%),transparent),0_1px_2px_rgb(0_0_0/8%),0_6px_16px_-6px_rgb(0_0_0/16%)] has-[textarea:focus-visible]:[outline:1px_solid_color-mix(in_srgb,var(--pb-ink)_10%,transparent)] has-[textarea:focus-visible]:-outline-offset-1 [background:var(--pb-bg)] [border-radius:var(--pb-radius)]"
         role="presentation"
         onPointerDown={e => {
           if (e.target === e.currentTarget || e.target === inputRef.current) closeMenus();
@@ -842,7 +849,7 @@ const PromptBar: React.FC<PromptBarProps> = ({
           onKeyDown={onKeyDown}
         />
 
-        <div className="flex items-center gap-1.5 @max-[328px]/prompt:gap-0.5">
+        <div className="flex items-center gap-2 @max-[328px]/prompt:gap-0.5">
           {hidePlus ? null : (
           <button
             type="button"
@@ -891,8 +898,8 @@ const PromptBar: React.FC<PromptBarProps> = ({
           {efforts.length > 0 ? (
             <button
               type="button"
-              className="inline-flex h-9 min-w-0 cursor-pointer @max-[328px]/prompt:h-[34px] @max-[328px]/prompt:gap-1 @max-[328px]/prompt:px-1.5 [&>span]:truncate [&>svg]:shrink-0 focus-visible:[outline:1px_solid_color-mix(in_srgb,var(--pb-ink)_40%,transparent)] focus-visible:[outline-offset:1px] touch-manipulation items-center gap-1.5 rounded-[var(--pb-inner)] border-0 bg-transparent px-[9px] text-[13px] tracking-[-0.015em] font-medium outline-none select-none [color:color-mix(in_srgb,var(--pb-ink)_84%,transparent)] [font-family:inherit] [-webkit-tap-highlight-color:transparent] motion-safe:[transition:background-color_var(--pb-fade),color_var(--pb-fade)] data-[on]:[background:color-mix(in_srgb,var(--pb-ink)_8%,transparent)] data-[on]:[color:var(--pb-ink)] [@media(hover:hover)_and_(pointer:fine)]:hover:[background:color-mix(in_srgb,var(--pb-ink)_8%,transparent)] [@media(hover:hover)_and_(pointer:fine)]:hover:[color:var(--pb-ink)] motion-safe:[&>svg]:transition-transform [&[aria-haspopup=listbox]>svg]:opacity-70 data-[on]:[&[aria-haspopup=listbox]>svg]:[transform:rotate(180deg)] [&[aria-haspopup=dialog]]:min-w-[54px] justify-center [&[aria-haspopup=dialog][data-max]]:[color:color-mix(in_srgb,var(--pb-spark)_18%,var(--pb-ink))] [&[aria-haspopup=dialog][data-max]]:bg-transparent [&[aria-haspopup=dialog][data-max]]:[text-shadow:0_1px_4px_var(--pb-bg)]"
-              aria-label="Choose effort"
+              className="inline-flex h-9 min-w-0 cursor-pointer @max-[328px]/prompt:h-[34px] @max-[328px]/prompt:gap-1 @max-[328px]/prompt:px-1.5 [&>span]:truncate [&>svg]:shrink-0 focus-visible:[outline:1px_solid_color-mix(in_srgb,var(--pb-ink)_40%,transparent)] focus-visible:[outline-offset:1px] touch-manipulation items-center gap-1.5 rounded-[var(--pb-inner)] border-0 bg-[color-mix(in_srgb,var(--pb-ink)_6%,transparent)] px-3 text-[13px] tracking-[-0.015em] font-medium outline-none select-none [color:color-mix(in_srgb,var(--pb-ink)_84%,transparent)] [font-family:inherit] [-webkit-tap-highlight-color:transparent] motion-safe:[transition:background-color_var(--pb-fade),color_var(--pb-fade)] data-[on]:[background:color-mix(in_srgb,var(--pb-ink)_8%,transparent)] data-[on]:[color:var(--pb-ink)] [@media(hover:hover)_and_(pointer:fine)]:hover:[background:color-mix(in_srgb,var(--pb-ink)_8%,transparent)] [@media(hover:hover)_and_(pointer:fine)]:hover:[color:var(--pb-ink)] motion-safe:[&>svg]:transition-transform [&[aria-haspopup]>svg]:opacity-70 data-[on]:[&[aria-haspopup]>svg]:[transform:rotate(180deg)] [&[aria-haspopup=dialog]]:min-w-[54px] justify-center [&[aria-haspopup=dialog][data-max]]:[color:color-mix(in_srgb,var(--pb-spark)_18%,var(--pb-ink))] [&[aria-haspopup=dialog][data-max]]:[text-shadow:0_1px_4px_var(--pb-bg)]"
+              aria-label="Choose response style"
               aria-description={level}
               data-max={maxed ? '' : undefined}
               aria-haspopup="dialog"
@@ -908,6 +915,7 @@ const PromptBar: React.FC<PromptBarProps> = ({
               }}
             >
               <span>{level}</span>
+              <HugeiconsIcon icon={ArrowDown01Icon} size={14} strokeWidth={2} />
             </button>
           ) : null}
           <span className="flex-auto" />

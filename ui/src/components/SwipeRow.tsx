@@ -107,10 +107,10 @@ const watchWindow = (live: { current: Live }) => {
 const SwipeRow: React.FC<SwipeRowProps> = ({
   children,
   actions = DEFAULT_ACTIONS,
-  actionColor = '#e5484d',
-  drawerColor = '#3f3f46',
-  rowColor = '#1c1c1e',
-  textColor = '#fafafa',
+  actionColor = '#1C1C1E',
+  drawerColor = '#F1F1F3',
+  rowColor = '#ffffff',
+  textColor = '#1C1C1E',
   height = 64,
   radius = 16,
   actionWidth = 80,
@@ -288,9 +288,6 @@ const SwipeRow: React.FC<SwipeRowProps> = ({
       hist: [],
       touch: e.pointerType === 'touch'
     };
-    try {
-      surface.current?.setPointerCapture(e.pointerId);
-    } catch {}
     unwatch.current?.();
     unwatch.current = watchWindow(live);
   };
@@ -303,6 +300,11 @@ const SwipeRow: React.FC<SwipeRowProps> = ({
       if (Math.abs(dx) < HYST || Math.abs(dx) < Math.abs(dy)) return;
       g.grab = s * (g.x0 + Math.sign(dx) * HYST) - inv(exposed.get());
       g.moved = true;
+      // Capture only once a drag is real: capturing on pointerdown retargets the
+      // click away from child buttons, so a plain click on a row would never land.
+      try {
+        surface.current?.setPointerCapture(e.pointerId);
+      } catch {}
       root.current?.setAttribute('data-dragging', '');
     }
     const ex = map(s * e.clientX - g.grab);

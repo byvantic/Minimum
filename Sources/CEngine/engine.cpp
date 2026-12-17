@@ -18,9 +18,13 @@ std::mutex          g_llm_mutex;      // guards model/context lifetime
 llama_model *       g_model = nullptr;
 llama_context *     g_ctx   = nullptr;
 std::atomic<bool>   g_stop{false};
+std::atomic<bool>   g_closing{false};     // set once on quit: no new work starts, running work aborts
+std::atomic<bool>   g_loaded{false};      // mirrors g_model so status reads never wait on a reply
+std::atomic<int32_t> g_n_ctx{0};
 
 std::mutex          g_stt_mutex;
 whisper_context *   g_whisper = nullptr;
+std::atomic<bool>   g_stt_abort{false};
 
 using clock_type = std::chrono::steady_clock;
 double ms_since(clock_type::time_point t0) {
@@ -53,6 +57,45 @@ void quiet_log(enum ggml_log_level level, const char * text, void *) {
     if (level >= GGML_LOG_LEVEL_ERROR) fputs(text, stderr);
 }
 
+bool starts_with_letter(const std::string & s, size_t from, size_t to) {
+    for (size_t i = from; i < to; ++i) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == ' ' || c == '\t' || c == '\n') continue;
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+    }
+    return false;
+}
+
+// Whisper labels silence and noise instead of leaving it empty: "[BLANK_AUDIO]", "(silence)",
+// "*music*", music notes. Removes those spans, collapses whitespace and trims, so the composer
+// only ever receives words that were actually spoken.
+std::string clean_transcript(const std::string & in) {
+    std::string out;
+    out.reserve(in.size());
+    for (size_t i = 0; i < in.size();) {
+        const char c = in[i];
+        if (c == '[' || c == '(' || c == '*') {
+            const char close = c == '[' ? ']' : c == '(' ? ')' : '*';
+            const size_t end = in.find(close, i + 1);
+            if (end != std::string::npos && (c == '[' || starts_with_letter(in, i + 1, end))) { i = end + 1; continue; }
+        }
+        // music notes: U+2669..U+266C (E2 99 A9..AC)
+        if ((unsigned char)c == 0xE2 && i + 2 < in.size() && (unsigned char)in[i + 1] == 0x99 &&
+            (unsigned char)in[i + 2] >= 0xA9 && (unsigned char)in[i + 2] <= 0xAC) { i += 3; continue; }
+        out += c;
+        ++i;
+    }
+    std::string text;
+    text.reserve(out.size());
+    bool space = false;
+    for (char ch : out) {
+        if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') { space = !text.empty(); continue; }
+        if (space) { text += ' '; space = false; }
+        text += ch;
+    }
+    return text;
+}
+
 } // namespace
 
 extern "C" {
@@ -67,14 +110,19 @@ void mm_backend_init(void) {
 }
 
 int32_t mm_load(const char * gguf_path, int32_t n_ctx) {
+    if (g_closing) return -9;
     mm_backend_init();
     std::lock_guard<std::mutex> lock(g_llm_mutex);
+    if (g_closing) return -9;
     if (g_model) return 0;
 
     llama_model_params mp = llama_model_default_params();
     mp.n_gpu_layers = 999;                    // everything on the GPU (Metal)
+    // Lets a quit abort a load that is still reading the 2.6 GB file.
+    mp.progress_callback = [](float, void *) -> bool { return !g_closing.load(); };
+    mp.progress_callback_user_data = nullptr;
     llama_model * model = llama_model_load_from_file(gguf_path, mp);
-    if (!model) return -1;
+    if (!model) return g_closing ? -9 : -1;
 
     llama_context_params cp = llama_context_default_params();
     cp.n_ctx           = n_ctx > 0 ? n_ctx : 16384;
@@ -82,73 +130,107 @@ int32_t mm_load(const char * gguf_path, int32_t n_ctx) {
     cp.n_threads       = thread_count();
     cp.n_threads_batch = thread_count();
     llama_context * ctx = llama_init_from_model(model, cp);
-    if (!ctx) { llama_model_free(model); return -2; }
+    if (!ctx) { llama_model_free(model); return g_closing ? -9 : -2; }
 
     g_model = model;
     g_ctx   = ctx;
+    g_n_ctx = (int32_t)llama_n_ctx(ctx);
+    g_loaded = true;
     return 0;
 }
 
 void mm_unload(void) {
     g_stop = true;                            // break out of any running generation first
     std::lock_guard<std::mutex> lock(g_llm_mutex);
+    g_loaded = false;
+    g_n_ctx = 0;
     if (g_ctx)   { llama_free(g_ctx); g_ctx = nullptr; }
     if (g_model) { llama_model_free(g_model); g_model = nullptr; }
     g_stop = false;
 }
 
-bool mm_is_loaded(void) {
-    std::lock_guard<std::mutex> lock(g_llm_mutex);
-    return g_model != nullptr;
-}
+// Lock-free on purpose: g_llm_mutex is held for a whole reply, and these are read from the UI thread.
+bool mm_is_loaded(void) { return g_loaded.load(); }
 
-int32_t mm_context_size(void) {
-    std::lock_guard<std::mutex> lock(g_llm_mutex);
-    return g_ctx ? (int32_t)llama_n_ctx(g_ctx) : 0;
-}
+int32_t mm_context_size(void) { return g_n_ctx.load(); }
 
 void mm_request_stop(void) { g_stop = true; }
+
+void mm_shutdown(void) {
+    g_closing = true;
+    g_stop = true;
+    g_stt_abort = true;
+}
 
 int32_t mm_generate(const char * const * roles, const char * const * contents, int32_t n_messages,
                     float temperature, int32_t max_tokens, int32_t think_budget,
                     mm_piece_cb on_piece, void * user, mm_stats * out) {
     mm_stats stats{};
+    if (g_closing) { stats.stop_reason = -1; if (out) *out = stats; return -9; }
     std::lock_guard<std::mutex> lock(g_llm_mutex);
+    // Re-check under the lock: a quit may have arrived while this call waited for the previous reply.
+    if (g_closing) { stats.stop_reason = -1; if (out) *out = stats; return -9; }
     g_stop = false;
     if (!g_model || !g_ctx) { stats.stop_reason = -1; if (out) *out = stats; return -1; }
 
     const llama_vocab * vocab = llama_model_get_vocab(g_model);
-
-    // ---- render the conversation with the model's own chat template ----
-    std::vector<llama_chat_message> msgs((size_t)n_messages);
-    size_t chars = 0;
-    for (int i = 0; i < n_messages; ++i) {
-        msgs[i] = { roles[i], contents[i] };
-        chars += strlen(contents[i]) + 64;
-    }
-    const char * tmpl = llama_model_chat_template(g_model, nullptr);
-    std::vector<char> buf(chars * 2 + 1024);
-    int len = llama_chat_apply_template(tmpl, msgs.data(), msgs.size(), true, buf.data(), (int32_t)buf.size());
-    if (len > (int)buf.size()) {
-        buf.resize((size_t)len + 1);
-        len = llama_chat_apply_template(tmpl, msgs.data(), msgs.size(), true, buf.data(), (int32_t)buf.size());
-    }
-    if (len < 0) { stats.stop_reason = -1; if (out) *out = stats; return -2; }
-    std::string prompt(buf.data(), (size_t)len);
-
-    // Instant: pre-close the think block, the same way Qwen's own enable_thinking=false does.
-    const size_t tail_from = prompt.size() > 32 ? prompt.size() - 32 : 0;
-    const bool template_opens_think = prompt.find("<think>", tail_from) != std::string::npos;
-    if (think_budget <= 0) prompt += template_opens_think ? "\n</think>\n\n" : "<think>\n\n</think>\n\n";
-
-    // ---- tokenize ----
-    int n_prompt = -llama_tokenize(vocab, prompt.c_str(), (int32_t)prompt.size(), nullptr, 0, true, true);
-    std::vector<llama_token> tokens((size_t)n_prompt);
-    if (llama_tokenize(vocab, prompt.c_str(), (int32_t)prompt.size(), tokens.data(), n_prompt, true, true) < 0) {
-        stats.stop_reason = -1; if (out) *out = stats; return -3;
-    }
     const int n_ctx = (int)llama_n_ctx(g_ctx);
-    if (n_prompt >= n_ctx - 8) { stats.stop_reason = 3; if (out) *out = stats; return -4; }
+    const char * tmpl = llama_model_chat_template(g_model, nullptr);
+
+    // Room kept free for the reply. A long chat is trimmed to fit instead of dead-ending.
+    const int reserve = std::max(256, std::min(max_tokens > 0 ? (int)max_tokens : 2048, 2048));
+
+    // ---- render + tokenize, dropping the oldest turns until the prompt and the reply fit ----
+    std::vector<int> keep((size_t)n_messages);
+    for (int i = 0; i < n_messages; ++i) keep[(size_t)i] = i;
+
+    std::string prompt;
+    std::vector<llama_token> tokens;
+    bool template_opens_think = false;
+    int n_prompt = 0;
+
+    for (;;) {
+        // Render the conversation with the model's own chat template.
+        std::vector<llama_chat_message> msgs;
+        size_t chars = 0;
+        for (int i : keep) {
+            msgs.push_back({ roles[i], contents[i] });
+            chars += strlen(contents[i]) + 64;
+        }
+        std::vector<char> buf(chars * 2 + 1024);
+        int len = llama_chat_apply_template(tmpl, msgs.data(), msgs.size(), true, buf.data(), (int32_t)buf.size());
+        if (len > (int)buf.size()) {
+            buf.resize((size_t)len + 1);
+            len = llama_chat_apply_template(tmpl, msgs.data(), msgs.size(), true, buf.data(), (int32_t)buf.size());
+        }
+        if (len < 0) { stats.stop_reason = -1; if (out) *out = stats; return -2; }
+        prompt.assign(buf.data(), (size_t)len);
+
+        // Instant: pre-close the think block, the same way Qwen's own enable_thinking=false does.
+        const size_t tail_from = prompt.size() > 32 ? prompt.size() - 32 : 0;
+        template_opens_think = prompt.find("<think>", tail_from) != std::string::npos;
+        if (think_budget <= 0) prompt += template_opens_think ? "\n</think>\n\n" : "<think>\n\n</think>\n\n";
+
+        // Tokenize (the size check below must see the finished prompt, think prefix included).
+        n_prompt = -llama_tokenize(vocab, prompt.c_str(), (int32_t)prompt.size(), nullptr, 0, true, true);
+        tokens.assign((size_t)std::max(n_prompt, 0), 0);
+        if (llama_tokenize(vocab, prompt.c_str(), (int32_t)prompt.size(), tokens.data(), n_prompt, true, true) < 0) {
+            stats.stop_reason = -1; if (out) *out = stats; return -3;
+        }
+        if (n_prompt + reserve <= n_ctx - 8) break;
+
+        // Too long: drop the oldest non-system turn, together with its reply. The newest message stays.
+        size_t first = keep.size();
+        for (size_t k = 0; k < keep.size(); ++k) {
+            if (strcmp(roles[keep[k]], "system") != 0) { first = k; break; }
+        }
+        if (first + 1 >= keep.size()) break;                      // only the newest message is left
+        size_t drop = 1;
+        if (first + 2 < keep.size() && strcmp(roles[keep[first + 1]], "assistant") == 0) drop = 2;
+        keep.erase(keep.begin() + (long)first, keep.begin() + (long)(first + drop));
+    }
+    // Even alone, the newest message must leave room for a short reply.
+    if (n_prompt + 256 > n_ctx - 8) { stats.stop_reason = 3; if (out) *out = stats; return -4; }
     stats.prompt_tokens = n_prompt;
 
     // The model is hybrid (attention + recurrent layers), so each turn starts from a clean state.
@@ -202,6 +284,7 @@ int32_t mm_generate(const char * const * roles, const char * const * contents, i
     std::string pending;
     llama_pos pos = n_prompt;
     const int limit = max_tokens > 0 ? max_tokens : n_ctx;
+    int rc = 0;                               // becomes -5 if decoding fails part-way
     stats.stop_reason = 0;
     while (true) {
         if (g_stop) { stats.stop_reason = 1; break; }
@@ -228,7 +311,7 @@ int32_t mm_generate(const char * const * roles, const char * const * contents, i
         llama_batch_ext_set_pos(batch, idx, &pos);
         llama_batch_ext_set_output_logits(batch, idx, true);
         ++pos;
-        if (llama_process(g_ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) { stats.stop_reason = -1; break; }
+        if (llama_process(g_ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) { stats.stop_reason = -1; rc = -5; break; }
 
         // ---- thinking budget ----
         if (!think_closed) {
@@ -251,7 +334,7 @@ int32_t mm_generate(const char * const * roles, const char * const * contents, i
                         ++pos;
                         llama_sampler_accept(smpl, ct[(size_t)i]);
                     }
-                    if (llama_process(g_ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) { stats.stop_reason = -1; break; }
+                    if (llama_process(g_ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) { stats.stop_reason = -1; rc = -5; break; }
                     // Flush anything half-emitted, then show the close so the UI ends the thinking state.
                     pending.append(close);
                     if (on_piece) { on_piece(pending.data(), (int32_t)pending.size(), stats.generated_tokens, ms_since(t1), user); }
@@ -267,7 +350,7 @@ int32_t mm_generate(const char * const * roles, const char * const * contents, i
     llama_sampler_free(smpl);
     g_stop = false;
     if (out) *out = stats;
-    return 0;
+    return rc;
 }
 
 // ---------------- whisper ----------------
@@ -294,7 +377,7 @@ bool mw_is_loaded(void) {
 
 char * mw_transcribe(const float * pcm, int32_t n_samples) {
     std::lock_guard<std::mutex> lock(g_stt_mutex);
-    if (!g_whisper || !pcm || n_samples <= 0) return nullptr;
+    if (g_closing || !g_whisper || !pcm || n_samples <= 0) return nullptr;
     whisper_full_params p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
     p.language         = "en";
     p.translate        = false;
@@ -306,14 +389,18 @@ char * mw_transcribe(const float * pcm, int32_t n_samples) {
     p.single_segment   = false;
     p.n_threads        = thread_count();
     p.suppress_blank   = true;
+    // A quit cuts a long transcription short so the app can close promptly.
+    p.abort_callback   = [](void *) -> bool { return g_stt_abort.load(); };
+    p.abort_callback_user_data = nullptr;
     if (whisper_full(g_whisper, p, pcm, n_samples) != 0) return nullptr;
     std::string text;
     const int n = whisper_full_n_segments(g_whisper);
-    for (int i = 0; i < n; ++i) text += whisper_full_get_segment_text(g_whisper, i);
-    // trim
-    size_t a = text.find_first_not_of(" \t\n");
-    size_t b = text.find_last_not_of(" \t\n");
-    text = (a == std::string::npos) ? std::string() : text.substr(a, b - a + 1);
+    for (int i = 0; i < n; ++i) {
+        // A segment whisper itself believes is silence or noise is dropped rather than pasted in.
+        if (whisper_full_get_segment_no_speech_prob(g_whisper, i) > 0.6f) continue;
+        text += whisper_full_get_segment_text(g_whisper, i);
+    }
+    text = clean_transcript(text);
     char * outp = (char *)malloc(text.size() + 1);
     memcpy(outp, text.c_str(), text.size() + 1);
     return outp;

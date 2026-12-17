@@ -6,8 +6,7 @@ import {
   useLayoutEffect,
   useId,
   useMemo,
-  type CSSProperties,
-  type PointerEvent
+  type CSSProperties
 } from 'react';
 
 export type ActivityPoint = { label: string; value: number };
@@ -15,9 +14,8 @@ export interface ActivityRibbonProps {
   data?: ActivityPoint[];
   label?: string;
   unit?: string;
+  /** The sample read out in the number. Defaults to the latest. */
   index?: number;
-  defaultIndex?: number;
-  onIndexChange?: (index: number, point: ActivityPoint) => void;
   formatValue?: (value: number) => string;
   color?: string;
   width?: number;
@@ -27,6 +25,12 @@ export interface ActivityRibbonProps {
   showDelta?: boolean;
   rounded?: boolean;
   showRange?: boolean;
+  /** 'card' is the full panel; 'inline' is a bare readout and sparkline that sits in a toolbar. */
+  variant?: 'card' | 'inline';
+  /** Scale the line between the lowest and highest sample instead of from zero, so a steady rate still reads as a line. */
+  fit?: boolean;
+  /** Extra classes for the plot, e.g. to hide the sparkline in a narrow window. */
+  plotClassName?: string;
   className?: string;
 }
 const sample = [
@@ -36,7 +40,23 @@ const sample = [
 ].map((value, i) => ({ label: `${String(Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`, value }));
 const format = new Intl.NumberFormat('en-US');
 const clamp = (i: number, n: number) => Math.max(0, Math.min(n - 1, Math.round(i)));
-function Readout({ text, index, measure }: { text: string; index: number; measure: string }) {
+const READOUT_SIZE = {
+  lg: 'text-[34px] leading-[40px] tracking-[-.055em]',
+  sm: 'text-[20px] leading-[24px] tracking-[-.03em]'
+};
+// The number rolls at most this often, so a rate that changes every sample does not keep the odometer spinning.
+const ROLL_EVERY = 600;
+function Readout({
+  text,
+  index,
+  measure,
+  size = 'lg'
+}: {
+  text: string;
+  index: number;
+  measure: string;
+  size?: keyof typeof READOUT_SIZE;
+}) {
   const [roll, setRoll] = useState({
     from: { text, index },
     to: { text, index },
@@ -112,9 +132,20 @@ function Readout({ text, index, measure }: { text: string; index: number; measur
       reduced.removeEventListener('change', settle);
     };
   }, []);
+  const lastSet = useRef(0);
   useLayoutEffect(() => {
-    target.current = { text, index };
-    start.current();
+    const apply = () => {
+      lastSet.current = performance.now();
+      target.current = { text, index };
+      start.current();
+    };
+    const wait = ROLL_EVERY - (performance.now() - lastSet.current);
+    if (wait <= 0) {
+      apply();
+      return;
+    }
+    const timer = setTimeout(apply, wait);
+    return () => clearTimeout(timer);
   }, [text, index]);
 
   const before = Array.from(roll.from.text);
@@ -131,7 +162,7 @@ function Readout({ text, index, measure }: { text: string; index: number; measur
   };
   return (
     <span
-      className="text-[34px] leading-[40px] font-medium tracking-[-.055em] inline-grid whitespace-pre before:content-[attr(data-measure)] before:invisible before:[grid-area:1/1]"
+      className={`${READOUT_SIZE[size]} font-medium inline-grid whitespace-pre before:content-[attr(data-measure)] before:invisible before:[grid-area:1/1]`}
       data-measure={measure}
     >
       <span className="flex [grid-area:1/1] -my-[4px] -mx-[6px] py-[4px] px-[6px] [mask-image:linear-gradient(to_bottom,transparent,#000_21%,#000_81%,transparent)]">
@@ -161,14 +192,28 @@ function Readout({ text, index, measure }: { text: string; index: number; measur
   );
 }
 
+// Inline layout: a fixed-width readout, a gap, then the sparkline takes the rest of `width`.
+const INLINE_TEXT = 68;
+const INLINE_GAP = 12;
 const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 });
-function trace(data: ActivityPoint[], rounded: boolean) {
+function trace(data: ActivityPoint[], rounded: boolean, fit: boolean) {
   const values = data.map(p => Math.max(0, p.value));
-  const peak = values.reduce((max, v) => Math.max(v, max), 0) || 1;
+  const hi = values.reduce((max, v) => Math.max(v, max), 0);
+  const peak = hi || 1;
   const order = 10 ** Math.floor(Math.log10(peak));
-  const top = Math.ceil(peak / order) * order;
+  let top = Math.ceil(peak / order) * order;
+  let floor = 0;
+  if (fit && values.length) {
+    // Frame the samples instead of the zero line, keeping a minimum span so a steady rate sits mid-plot.
+    const lo = values.reduce((min, v) => Math.min(v, min), Infinity);
+    const span = Math.max(hi - lo, hi * 0.12, 1);
+    const mid = (hi + lo) / 2;
+    const pad = span * 0.14;
+    floor = mid - span / 2 - pad;
+    top = mid + span / 2 + pad;
+  }
   const last = values.length - 1;
-  const y = values.map(v => 100 - (v / top) * 100);
+  const y = values.map(v => 100 - ((v - floor) / (top - floor)) * 100);
   const tangent = y.map((v, i) => {
     const left = v - y[i - 1],
       right = y[i + 1] - v;
@@ -199,10 +244,8 @@ export default function ActivityRibbon({
   label = 'Token usage',
   unit = 'tokens',
   index,
-  defaultIndex,
-  onIndexChange,
   formatValue = format.format,
-  color = '#9280ff',
+  color = '#1C1C1E',
   width = 388,
   height = 115,
   strokeWidth = 2.25,
@@ -210,14 +253,16 @@ export default function ActivityRibbon({
   showGrid = true,
   showDelta = true,
   showRange = true,
+  variant = 'card',
+  fit = false,
+  plotClassName = '',
   className = ''
 }: ActivityRibbonProps) {
   const n = data.length;
-  const [cursor, setCursor] = useState(defaultIndex ?? Math.max(0, n - 1));
-  const selected = clamp(index ?? cursor, n);
-  const [engaged, setEngaged] = useState(false);
+  const inline = variant === 'inline';
+  const selected = clamp(index ?? n - 1, n);
 
-  const graphic = useMemo(() => trace(data, rounded), [data, rounded]);
+  const graphic = useMemo(() => trace(data, rounded, fit), [data, rounded, fit]);
   const measure = useMemo(
     () =>
       data.reduce((widest, p) => {
@@ -231,10 +276,11 @@ export default function ActivityRibbon({
   const fraction = n > 1 ? selected / (n - 1) : 0.5;
   const progress = useRef(fraction);
   const layoutLabels = useRef<(fraction: number) => void>(() => {});
+  const stamped = showRange && !inline;
   useEffect(() => {
     const el = plot.current;
     const stamp = el?.querySelector<HTMLElement>('[data-stamp]');
-    if (!el || !stamp || !showRange) return;
+    if (!el || !stamp || !stamped) return;
     const ticks = Array.from(el.querySelectorAll<HTMLElement>('[data-tick]'));
     const resize = () => {
       const width = el.clientWidth,
@@ -259,7 +305,7 @@ export default function ActivityRibbon({
       observer.disconnect();
       layoutLabels.current = () => {};
     };
-  }, [n, showRange]);
+  }, [n, stamped]);
   useEffect(() => {
     const el = plot.current;
     if (!el) return;
@@ -283,33 +329,90 @@ export default function ActivityRibbon({
   const current = data[selected];
 
   if (!current) return null;
-  const choose = (i: number) => {
-    const next = clamp(i, n);
-    if (selected === next) return;
-    if (index === undefined) setCursor(next);
-    onIndexChange?.(next, data[next]);
-  };
-  const point = (e: PointerEvent<HTMLDivElement>) => {
-    const bounds = e.currentTarget.getBoundingClientRect();
-    if (bounds.width) choose(((n - 1) * (e.clientX - bounds.left)) / bounds.width);
-  };
   const value = formatValue(current.value);
 
   const prev = data[selected - 1]?.value;
   const delta = prev > 0 ? ((current.value - prev) / prev) * 100 : null;
+  const grid = showGrid && !fit && !inline;
   const scale = [graphic.top, graphic.top / 2, 0];
   const labels = [...new Set([0, Math.floor(n / 2), n - 1])];
+  const rootVars = {
+    ...(inline ? {} : { width }),
+    '--ac-ink': color,
+    '--ac-x': `${fraction * 100}%`,
+    '--ac-y': `${graphic.sampleY(fraction)}%`
+  } as CSSProperties;
+
+  const lines = (
+    <svg
+      aria-hidden="true"
+      className="absolute inset-0 size-full block overflow-visible pointer-events-none"
+      viewBox="0 0 1000 100"
+      preserveAspectRatio="none"
+      fill="none"
+    >
+      <defs>
+        <linearGradient id={id} x1="0" x2="0" y1="0" y2="100" gradientUnits="userSpaceOnUse">
+          <stop stopColor="var(--ac-ink)" stopOpacity={inline ? '.16' : '.4'} />
+          <stop offset="1" stopColor="var(--ac-ink)" stopOpacity=".015" />
+        </linearGradient>
+      </defs>
+      <path
+        d={graphic.d}
+        vectorEffect="non-scaling-stroke"
+        stroke="currentColor"
+        opacity=".23"
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <g style={{ clipPath: 'inset(-10% calc(100% - var(--ac-x)) -10% -1%)' }}>
+        <path d={graphic.d + 'L1000 100H0Z'} fill={`url(#${id})`} />
+        <path
+          d={graphic.d}
+          vectorEffect="non-scaling-stroke"
+          stroke="var(--ac-ink)"
+          strokeWidth={strokeWidth}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </g>
+    </svg>
+  );
+
+  if (inline) {
+    return (
+      <div
+        role="img"
+        aria-label={`${label}: ${value} ${unit}`}
+        className={`[--ac-muted:var(--color-faint)] [--ac-base:var(--color-ink)] flex items-center gap-3 max-w-full text-[color:var(--ac-ink)] tabular-nums select-none ${className}`}
+        style={rootVars}
+      >
+        <span className="flex shrink-0 items-baseline gap-1" style={{ width: INLINE_TEXT }} aria-hidden="true">
+          <Readout index={selected} text={value} measure={measure} size="sm" />
+          {unit && <span className="text-[12px] leading-4 text-[color:var(--ac-muted)]">{unit}</span>}
+        </span>
+        <div
+          ref={plot}
+          data-plot=""
+          aria-hidden="true"
+          className={`relative shrink-0 ${plotClassName}`}
+          style={{ height, width: Math.max(0, width - INLINE_TEXT - INLINE_GAP) }}
+        >
+          {lines}
+          <div
+            className="absolute left-[var(--ac-x)] top-[var(--ac-y)] -translate-1/2 size-[6px] rounded-full bg-[var(--ac-ink)] shadow-[0_0_0_2px_var(--ac-base),0_0_0_4px_color-mix(in_srgb,var(--ac-ink)_16%,transparent)] pointer-events-none"
+            aria-hidden="true"
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
-      className={`[--ac-muted:light-dark(#686871,#a5a5af)] [--ac-base:light-dark(#fff,#19191b)] text-[color:light-dark(#171719,#fafafa)] bg-[var(--ac-base)] shadow-[0_0_0_1px_light-dark(#16161c12,transparent),0_4px_16px_light-dark(#1212200c,transparent)] max-w-full pt-[20px] px-[22px] pb-[18px] rounded-[24px] text-[14px] leading-[20px] tracking-[-.02em] tabular-nums select-none ${className}`}
-      style={
-        {
-          width,
-          '--ac-ink': color,
-          '--ac-x': `${fraction * 100}%`,
-          '--ac-y': `${graphic.sampleY(fraction)}%`
-        } as CSSProperties
-      }
+      className={`[--ac-muted:var(--color-faint)] [--ac-base:#fff] text-[color:var(--ac-ink)] bg-[var(--ac-base)] shadow-[0_0_0_1px_#16161c12,0_4px_16px_#1212200c] max-w-full pt-[20px] px-[22px] pb-[18px] rounded-[24px] text-[14px] leading-[20px] tracking-[-.02em] tabular-nums select-none ${className}`}
+      style={rootVars}
     >
       <div className="flex items-center justify-between gap-[12px]">
         <span className="flex items-center gap-[8px] text-[13px] font-medium leading-[22px] [&>svg]:text-[color:var(--ac-muted)]">
@@ -329,8 +432,7 @@ export default function ActivityRibbon({
         </span>
         {showDelta && delta !== null && (
           <span
-            className="inline-flex items-center gap-[5px] font-medium py-[3px] px-[8px] rounded-[8px] text-[12px] leading-[16px] tracking-[-.01em] text-[color:light-dark(#bf373a,#ff9093)] bg-[color-mix(in_srgb,currentColor_10%,transparent)] data-[up=true]:text-[color:light-dark(#07784e,#64d6a5)]"
-            data-up={delta >= 0}
+            className="inline-flex items-center gap-[5px] font-medium py-[3px] px-[8px] rounded-[8px] text-[12px] leading-[16px] tracking-[-.01em] text-[color:var(--ac-ink)] bg-[color-mix(in_srgb,currentColor_10%,transparent)]"
             title={`${delta.toFixed(1)}% from the previous sample`}
           >
             <svg
@@ -356,61 +458,15 @@ export default function ActivityRibbon({
         <Readout index={selected} text={value} measure={measure} />
         {unit && <span className="text-[color:var(--ac-muted)] text-[13px]">{unit}</span>}
       </div>
-      <div className="flex gap-[13px] mb-[35px] text-[11px] leading-[14px] tracking-[-.01em]">
+      <div className={`flex gap-[13px] text-[11px] leading-[14px] tracking-[-.01em] ${stamped ? 'mb-[35px]' : ''}`}>
         <div
-          role="slider"
-          aria-label={label}
-          aria-valuetext={`${current.label}, ${value} ${unit}`}
-          aria-valuenow={selected}
-          aria-valuemin={0}
-          aria-valuemax={n - 1}
-          tabIndex={0}
-          className="group relative flex-1 min-w-0 touch-pan-y cursor-crosshair [-webkit-tap-highlight-color:transparent] rounded-[4px] focus-visible:[outline:1px_solid_#8889] outline-offset-[5px]"
+          role="img"
+          aria-label={`${label}: ${value} ${unit}`}
+          className={`relative flex-1 min-w-0 cursor-default ${plotClassName}`}
           style={{ height }}
           ref={plot}
-          data-engaged={engaged}
-          onKeyDown={e => {
-            const page = Math.max(1, Math.floor(n / 10));
-            const map: Record<string, number> = {
-              ArrowLeft: selected - 1,
-              ArrowDown: selected - 1,
-              ArrowUp: selected + 1,
-              ArrowRight: selected + 1,
-              Home: 0,
-              End: n - 1,
-              PageUp: selected + page,
-              PageDown: selected - page
-            };
-            if (Object.prototype.hasOwnProperty.call(map, e.key)) {
-              e.preventDefault();
-              choose(map[e.key]);
-            }
-          }}
-          onPointerEnter={e => {
-            if (e.pointerType === 'mouse') setEngaged(true);
-          }}
-          onPointerMove={e => {
-            if (e.pointerType === 'mouse' || e.currentTarget.hasPointerCapture(e.pointerId)) point(e);
-          }}
-          onPointerDown={e => {
-            if (!e.isPrimary || e.button !== 0) return;
-            e.currentTarget.setPointerCapture(e.pointerId);
-            e.currentTarget.focus({ preventScroll: true });
-            setEngaged(true);
-            point(e);
-          }}
-          onPointerLeave={e => {
-            if (!e.currentTarget.hasPointerCapture(e.pointerId)) setEngaged(false);
-          }}
-          onLostPointerCapture={e => {
-            if (e.pointerType !== 'mouse' || !e.currentTarget.matches(':hover')) setEngaged(false);
-          }}
-          onFocus={e => {
-            if (e.currentTarget.matches(':focus-visible')) setEngaged(true);
-          }}
-          onBlur={() => setEngaged(false)}
         >
-          {showGrid &&
+          {grid &&
             scale.map((_v, i) => (
               <span
                 aria-hidden="true"
@@ -419,49 +475,16 @@ export default function ActivityRibbon({
                 style={{ top: `${i * 50}%` }}
               />
             ))}
-          <svg
-            aria-hidden="true"
-            className="absolute inset-0 size-full block overflow-visible pointer-events-none"
-            viewBox="0 0 1000 100"
-            preserveAspectRatio="none"
-            fill="none"
-          >
-            <defs>
-              <linearGradient id={id} x1="0" x2="0" y1="0" y2="100" gradientUnits="userSpaceOnUse">
-                <stop stopColor="var(--ac-ink)" stopOpacity=".4" />
-                <stop offset="1" stopColor="var(--ac-ink)" stopOpacity=".015" />
-              </linearGradient>
-            </defs>
-            <path
-              d={graphic.d}
-              vectorEffect="non-scaling-stroke"
-              stroke="currentColor"
-              opacity=".23"
-              strokeWidth={strokeWidth}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <g style={{ clipPath: 'inset(-10% calc(100% - var(--ac-x)) -10% -1%)' }}>
-              <path d={graphic.d + 'L1000 100H0Z'} fill={`url(#${id})`} />
-              <path
-                d={graphic.d}
-                vectorEffect="non-scaling-stroke"
-                stroke="var(--ac-ink)"
-                strokeWidth={strokeWidth}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </g>
-          </svg>
+          {lines}
           <div
             className="absolute -top-[5px] -bottom-[6px] left-[var(--ac-x)] w-px -translate-x-1/2 bg-[linear-gradient(transparent,var(--ac-ink)_32%,var(--ac-ink)_68%,transparent)] opacity-[.64] pointer-events-none"
             aria-hidden="true"
           />
           <div
-            className="absolute left-[var(--ac-x)] top-[var(--ac-y)] -translate-1/2 size-[10px] rounded-full bg-[var(--ac-ink)] shadow-[0_0_0_2px_var(--ac-base),0_0_0_6px_color-mix(in_srgb,var(--ac-ink)_18%,transparent)] pointer-events-none motion-safe:[transition:width_.18s_ease-out,height_.18s_ease-out] motion-safe:group-data-[engaged=true]:size-[12px]"
+            className="absolute left-[var(--ac-x)] top-[var(--ac-y)] -translate-1/2 size-[10px] rounded-full bg-[var(--ac-ink)] shadow-[0_0_0_2px_var(--ac-base),0_0_0_6px_color-mix(in_srgb,var(--ac-ink)_18%,transparent)] pointer-events-none"
             aria-hidden="true"
           />
-          {showRange &&
+          {stamped &&
             labels.map(i => {
               const at = n === 1 ? 0.5 : i / (n - 1);
               return (
@@ -476,15 +499,17 @@ export default function ActivityRibbon({
                 </span>
               );
             })}
-          <span
-            data-stamp=""
-            className="absolute top-[calc(100%+13px)] py-[4px] truncate pointer-events-none left-[clamp(12px,var(--ac-x),100%_-_12px)] -translate-x-1/2 text-[color:var(--ac-base)] bg-[light-dark(#18181b,#f0f0f1)] rounded-[7px] min-w-[49px] max-w-[42%] px-[7px] text-center font-[550]"
-            aria-hidden="true"
-          >
-            {current.label}
-          </span>
+          {stamped && (
+            <span
+              data-stamp=""
+              className="absolute top-[calc(100%+13px)] py-[4px] truncate pointer-events-none left-[clamp(12px,var(--ac-x),100%_-_12px)] -translate-x-1/2 text-[color:var(--ac-base)] bg-[var(--ac-ink)] rounded-[7px] min-w-[49px] max-w-[42%] px-[7px] text-center font-medium"
+              aria-hidden="true"
+            >
+              {current.label}
+            </span>
+          )}
         </div>
-        {showGrid && (
+        {grid && (
           <div
             className="flex flex-col justify-between text-end text-[color:var(--ac-muted)] -my-[7px]"
             aria-hidden="true"

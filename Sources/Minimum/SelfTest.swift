@@ -27,6 +27,7 @@ enum SelfTest {
         let mem0 = residentMB()
         e.unload { sem.signal() }
         sem.wait()
+        e.flushSpeech()
         print(String(format: "unloaded · resident %.0f MB → %.0f MB · loaded=%d", mem0, residentMB(), mm_is_loaded() ? 1 : 0))
         e.shutdown()
     }

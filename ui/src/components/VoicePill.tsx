@@ -52,6 +52,8 @@ export interface VoicePillProps {
   onStop?: (info: { reason: VoicePillStopReason; duration: number }) => void;
   /** Minimum: live 0..1 input level supplied by the host (native microphone). */
   level?: number;
+  /** Minimum: polled every frame for the live 0..1 level, so the host never re-renders on audio. Wins over `level`. */
+  getLevel?: () => number | undefined;
   /** Minimum: change this value to close the pill from outside (e.g. on a native error). */
   stopSignal?: number;
   className?: string;
@@ -81,6 +83,8 @@ interface State {
   env: number;
   t0: number;
   audio: AudioBits | null;
+  /** Layout size of the wave canvas, cached so a frame never forces a reflow. */
+  box: { w: number; h: number } | null;
 }
 
 interface Cfg {
@@ -99,6 +103,7 @@ interface Cfg {
   onStart?: VoicePillProps['onStart'];
   onStop?: VoicePillProps['onStop'];
   level?: number;
+  getLevel?: () => number | undefined;
 }
 
 declare global {
@@ -155,9 +160,9 @@ const micLevel = (analyser: AnalyserNode, buf: Uint8Array<ArrayBuffer>) => {
 };
 const drawWave = (s: State, canvas: HTMLCanvasElement, level: number, color: string, floor: number, dt: number) => {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const rect = canvas.getBoundingClientRect();
-  const W = Math.max(1, Math.round(rect.width * dpr));
-  const H = Math.max(1, Math.round(rect.height * dpr));
+  if (!s.box) s.box = { w: canvas.clientWidth, h: canvas.clientHeight };
+  const W = Math.max(1, Math.round(s.box.w * dpr));
+  const H = Math.max(1, Math.round(s.box.h * dpr));
   if (canvas.width !== W || canvas.height !== H) {
     canvas.width = W;
     canvas.height = H;
@@ -252,6 +257,7 @@ const VoicePill: React.FC<VoicePillProps> = ({
   onStart,
   onStop,
   level,
+  getLevel,
   stopSignal,
   className = ''
 }) => {
@@ -276,7 +282,8 @@ const VoicePill: React.FC<VoicePillProps> = ({
     last: 0,
     env: 0,
     t0: 0,
-    audio: null
+    audio: null,
+    box: null
   });
   const cfg = useRef<Cfg>({} as Cfg);
   cfg.current = {
@@ -294,7 +301,8 @@ const VoicePill: React.FC<VoicePillProps> = ({
     accentColor,
     onStart,
     onStop,
-    level
+    level,
+    getLevel
   };
 
   const frame = (now: number) => {
@@ -304,7 +312,8 @@ const VoicePill: React.FC<VoicePillProps> = ({
     s.last = now;
     let target = 0;
     if (s.listening) {
-      if (c.level != null) target = c.level;
+      const lv = c.getLevel ? c.getLevel() : c.level;
+      if (lv != null) target = lv;
       else if (s.audio?.analyser) target = micLevel(s.audio.analyser, s.audio.buf as Uint8Array<ArrayBuffer>);
       else if (c.reactive !== 'mic') target = simulatedLevel((now - s.t0) / 1000);
     }
@@ -331,6 +340,7 @@ const VoicePill: React.FC<VoicePillProps> = ({
     s.startedAt = performance.now();
     s.t0 = s.startedAt;
     s.last = s.startedAt;
+    s.box = null;
     if (timeRef.current) timeRef.current.textContent = '0:00';
     setListening(true);
     setInput(kind);
@@ -426,7 +436,11 @@ const VoicePill: React.FC<VoicePillProps> = ({
   };
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
     if (e.key === 'Escape') {
-      end('escape');
+      // Only claim the key when it cancels a recording, so Esc can still stop a reply.
+      if (st.current.listening) {
+        e.preventDefault();
+        end('escape');
+      }
       return;
     }
     if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
@@ -460,6 +474,14 @@ const VoicePill: React.FC<VoicePillProps> = ({
       document.removeEventListener('visibilitychange', onVis);
     };
   }, [pressed, listening]);
+  useEffect(() => {
+    if (!listening) return undefined;
+    const remeasure = () => {
+      st.current.box = null;
+    };
+    window.addEventListener('resize', remeasure);
+    return () => window.removeEventListener('resize', remeasure);
+  }, [listening]);
   useEffect(() => {
     if (disabled) end('disabled');
   }, [disabled]);

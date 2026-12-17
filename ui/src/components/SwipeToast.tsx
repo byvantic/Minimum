@@ -78,7 +78,7 @@ const SwipeToast: React.FC<SwipeToastProps> = ({
   onClose,
   background = '#1c1c1e',
   color = '#fafafa',
-  fuseColor = '#f5a524',
+  fuseColor = '#8A8A8E',
   width = 356,
   radius = 12,
   slideMs = 400,

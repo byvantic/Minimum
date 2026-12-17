@@ -38,8 +38,7 @@ const TEXT: Record<StatusMarkStatus, string> = {
   cancelled: 'Cancelled'
 };
 const IDLE_DASH = 0.3;
-const STYLE =
-  '@keyframes sm-settle{0%{transform:scale(1)}25%{transform:scale(.88)}60%{transform:scale(1.075)}100%{transform:scale(1)}}';
+// The sm-settle keyframes live in index.css, so instances do not each inject a <style> node.
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
@@ -48,8 +47,8 @@ const StatusMark: React.FC<StatusMarkProps> = ({
   progress,
   label,
   color = 'currentColor',
-  doneColor = '#22c55e',
-  errorColor = '#ef4444',
+  doneColor = '#1C1C1E',
+  errorColor = '#1C1C1E',
   size = 20,
   strokeWidth = 2,
   dashes = 8,
@@ -159,7 +158,6 @@ const StatusMark: React.FC<StatusMarkProps> = ({
         } as CSSProperties
       }
     >
-      <style>{STYLE}</style>
       <svg
         className="shrink-0 overflow-visible motion-safe:group-data-[status=done]:animate-[sm-settle_350ms_ease-out] motion-safe:group-data-[status=failed]:animate-[sm-settle_350ms_ease-out] [color:var(--sm-color)] [transition:color_200ms_ease] group-data-[status=done]:[color:var(--sm-done)] group-data-[status=failed]:[color:var(--sm-error)]"
         viewBox="0 0 24 24"
