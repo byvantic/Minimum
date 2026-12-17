@@ -17,14 +17,10 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     /// Bumped on every mic start, stop and cancel. A microphone-permission answer that arrives late
     /// (the system prompt takes focus, so the pill cancels first) is ignored instead of starting a ghost recording.
     private var micToken = 0
-    /// The latest left-button press in the window, for `drag`: the bridge message arrives after WebKit
-    /// has handled the event, so AppKit's current event is no longer the press.
-    private var lastMouseDown: NSEvent?
     /// Live dictation: while recording, the take so far is re-transcribed about every 0.8 s and sent
     /// as `partial`. One pass at a time; the final pass on stop replaces whatever was shown.
     private var partialTimer: Timer?
     private var partialBusy = false
-    private var mouseMonitor: Any?
 
     init(engine: Engine) {
         self.engine = engine
@@ -36,10 +32,6 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         super.init()
 
         content.add(WeakHandler(self), name: "minimum")
-        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
-            self?.lastMouseDown = e
-            return e
-        }
         // Debug only: forward page errors and console.error/warn to stderr.
         if ProcessInfo.processInfo.environment["MINIMUM_DEBUG"] != nil {
             let js = """
@@ -169,11 +161,21 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         switch cmd {
         case "drag":
             // Sent from mousedown on an empty part of the chrome row, while the button is still held.
-            if let w = webView.window, let e = lastMouseDown, e.window === w, NSEvent.pressedMouseButtons & 1 == 1 {
-                w.performDrag(with: e)
+            // AppKit's performDrag ignores a press that WebKit has already handled, so the window is
+            // moved here directly: it follows the pointer until the button comes up.
+            guard let w = webView.window, NSEvent.pressedMouseButtons & 1 == 1 else { break }
+            let startMouse = NSEvent.mouseLocation
+            let startOrigin = w.frame.origin
+            w.trackEvents(matching: [.leftMouseDragged, .leftMouseUp], timeout: NSEvent.foreverDuration, mode: .eventTracking) { event, stop in
+                guard let event, event.type == .leftMouseDragged else { stop.pointee = true; return }
+                let now = NSEvent.mouseLocation
+                var origin = NSPoint(x: startOrigin.x + now.x - startMouse.x, y: startOrigin.y + now.y - startMouse.y)
+                // Keep the title row reachable below the menu bar, as a native drag does.
+                if let screen = w.screen ?? NSScreen.main {
+                    origin.y = min(origin.y, screen.visibleFrame.maxY - w.frame.height)
+                }
+                w.setFrameOrigin(origin)
             }
-        case "saveFile":
-            saveFile(id: body["id"] as? String ?? "", name: body["name"] as? String ?? "", content: body["content"] as? String ?? "")
         case "zoom":
             webView.window?.performZoom(nil)
         case "jslog":
