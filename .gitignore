@@ -16,3 +16,4 @@ ui/node_modules/
 Minimum_Brand_Pack.zip
 *.env
 .env*
+/Minimum_Brand_Pack/
