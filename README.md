@@ -262,6 +262,13 @@ Minimum offers to download it again when you next need it.
 </details>
 
 <details>
+<summary><b>Which model is Minimum 1.0?</b></summary>
+<br>
+An open 4-billion-parameter reasoning model built on Qwen3.5 4B. See <a href="#built-with">Built with</a>
+for exactly which one, who made it and its licence.
+</details>
+
+<details>
 <summary><b>How do I report a problem?</b></summary>
 <br>
 <a href="https://github.com/vanticstudio/minimum/issues/new">Open an issue</a> with your Mac's chip, memory,
@@ -300,17 +307,32 @@ open dist/Minimum.app
 
 ## Built with
 
+### The models
+
+Minimum 1.0 and Minimum Voice are open models, downloaded from their original publishers on first
+launch and renamed on your Mac. Minimum doesn't change them.
+
+| In Minimum | Model | Licence |
+| --- | --- | --- |
+| **Minimum 1.0** | [DeepSeek V4 Pro Qwen3.5 4B Uncensored (Heretic)](https://huggingface.co/xtools-at/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic) by xtools-at, a decensored version of [Jackrong's DeepSeek V4 Pro distillation](https://huggingface.co/Jackrong/DeepSeek-V4-Pro-Qwen3.5-4B) of Qwen3.5 4B. Minimum uses the 4-bit `Q4_K_S` [GGUF build by mradermacher](https://huggingface.co/mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF). | Apache 2.0 |
+| **Minimum Voice** | [Whisper base.en](https://github.com/openai/whisper) by OpenAI, in the 5-bit `q5_1` [ggml build](https://huggingface.co/ggerganov/whisper.cpp) from whisper.cpp. | MIT |
+
+Each file is pinned to an exact version and checked against its SHA-256 fingerprint before Minimum
+uses it ([`ModelStore.swift`](Sources/Minimum/ModelStore.swift)).
+
+### The software
+
 [llama.cpp](https://github.com/ggml-org/llama.cpp) and [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
-run the model and dictation, [Sparkle](https://sparkle-project.org) handles updates, and the interface
-uses components from [React Bits](https://reactbits.dev). Their licences are in
+run the models, [Sparkle](https://sparkle-project.org) handles updates, and the interface uses
+components from [React Bits](https://reactbits.dev). Their licences are in
 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
 ## Licence
 
 Minimum is released under the [MIT licence](LICENSE). Copyright © 2026 Vantic.
 
-The Minimum 1.0 and Minimum Voice model files aren't part of this repository. Minimum downloads them
-on first launch, and they come with their own licences.
+The models aren't part of this repository or the app download. They are covered by their own
+licences, listed above.
 
 <br>
 
