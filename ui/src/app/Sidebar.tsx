@@ -4,7 +4,7 @@ import { Delete02Icon, PencilEdit02Icon } from '@hugeicons/core-free-icons'
 import HoldButton from '@/components/HoldButton'
 import SwipeRow from '@/components/SwipeRow'
 import WarmTooltip, { WarmTooltipGroup } from '@/components/WarmTooltip'
-import wordmark from '@/assets/wordmark.svg'
+import lockup from '@/assets/lockup.svg'
 import type { Conversation, Minimum } from './useMinimum'
 
 const INK = '#1C1C1E'
@@ -29,7 +29,7 @@ export function Sidebar({ m }: { m: Minimum }) {
       <div className="h-[38px] shrink-0" />
       <WarmTooltipGroup>
         <div className="flex h-12 items-center justify-between pl-5 pr-3 pb-1">
-          <img src={wordmark} alt="minimum" draggable={false} className="h-[19px] w-auto select-none" />
+          <img src={lockup} alt="minimum" draggable={false} className="h-[18px] w-auto select-none" />
           <WarmTooltip content="New conversation" shortcut="⌘N" side="bottom" surfaceColor={INK} inkColor="#F1F1F3" size="sm">
             <button onClick={m.newChat} aria-label="New conversation"
               className="grid size-8 place-items-center rounded-[10px] text-dim transition-colors hover:bg-black/[0.05] hover:text-text active:scale-95">
