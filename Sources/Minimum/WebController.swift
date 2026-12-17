@@ -24,6 +24,16 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         super.init()
 
         content.add(WeakHandler(self), name: "minimum")
+        // Debug only: forward page errors and console.error/warn to stderr.
+        if ProcessInfo.processInfo.environment["MINIMUM_DEBUG"] != nil {
+            let js = """
+            (function(){const post=(k,a)=>{try{window.webkit.messageHandlers.minimum.postMessage({cmd:'jslog',level:k,text:a.map(x=>x&&x.stack?x.stack:String(x)).join(' ')})}catch(e){}};
+            ['error','warn'].forEach(k=>{const o=console[k];console[k]=function(...a){post(k,a);o.apply(console,a)}});
+            window.addEventListener('error',e=>post('onerror',[e.message+' @'+e.filename+':'+e.lineno]));
+            window.addEventListener('unhandledrejection',e=>post('rejection',[e.reason]));})();
+            """
+            content.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.setValue(false, forKey: "drawsBackground")
@@ -81,6 +91,8 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let cmd = body["cmd"] as? String else { return }
         switch cmd {
+        case "jslog":
+            FileHandle.standardError.write("js[\(body["level"] ?? "")] \(body["text"] ?? "")\n".data(using: .utf8)!)
         case "hello":
             emit("hello", [
                 "llm": engine.state.rawValue,
