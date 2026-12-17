@@ -35,7 +35,7 @@ export function splitThinking(raw: string): { thinking: string | null; answer: s
 
 export function useMinimum() {
   const [llm, setLlm] = useState<LlmState>('unloaded')
-  const [model, setModel] = useState<ModelInfo>({ name: 'Minimum One', quant: 'Q4_K_S', bytes: 0, context: 16384 })
+  const [model, setModel] = useState<ModelInfo>({ name: 'Minimum 1.0', quant: 'Q4_K_S', bytes: 0, context: 16384 })
   const [messages, setMessages] = useState<Message[]>([])
   const [liveTps, setLiveTps] = useState(0)
   const [lastTps, setLastTps] = useState(0)

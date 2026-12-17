@@ -62,7 +62,7 @@ function emit(e: NativeEvent, ms = 0) { setTimeout(() => window.__minimum!.recei
 function mock(c: Command) {
   switch (c.cmd) {
     case 'hello':
-      emit({ type: 'hello', llm: mockState, model: 'Minimum One', quant: 'Q4_K_S', modelBytes: 2631774272, context: 16384 }, 50)
+      emit({ type: 'hello', llm: mockState, model: 'Minimum 1.0', quant: 'Q4_K_S', modelBytes: 2631774272, context: 16384 }, 50)
       break
     case 'load':
       mockState = 'loading'; emit({ type: 'state', llm: 'loading' })
