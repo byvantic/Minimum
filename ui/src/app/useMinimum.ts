@@ -15,7 +15,6 @@ export type Message = {
 export type Conversation = { id: string; title: string; createdAt: number; updatedAt: number; messages: Message[] }
 export type ModelInfo = { name: string; quant: string; bytes: number; context: number }
 
-const SYSTEM = 'You are Minimum, a private assistant running entirely on this Mac. Be clear and direct. Use Markdown when it helps.'
 
 let seq = 0
 const uid = () => `${Date.now().toString(36)}-${(seq++).toString(36)}`
@@ -151,7 +150,7 @@ export function useMinimum() {
     const history = [...messagesRef.current, user]
       .filter((m) => !m.error && (m.role === 'user' || m.content))
       .map((m) => ({ role: m.role, content: m.role === 'assistant' ? splitThinking(m.content).answer : m.content }))
-    send({ cmd: 'generate', id: reply.id, temperature, messages: [{ role: 'system', content: SYSTEM }, ...history] })
+    send({ cmd: 'generate', id: reply.id, temperature, messages: history })
     setMessages((ms) => [...ms, user, reply])
   }, [])
 

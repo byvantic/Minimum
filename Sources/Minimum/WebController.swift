@@ -138,10 +138,13 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     private func generate(_ body: [String: Any]) {
         guard let id = body["id"] as? String,
               let raw = body["messages"] as? [[String: Any]] else { return }
-        let messages = raw.compactMap { m -> (role: String, content: String)? in
-            guard let r = m["role"] as? String, let c = m["content"] as? String else { return nil }
+        // Only user and assistant turns are accepted from the UI; the system prompt is native-only.
+        let turns = raw.compactMap { m -> (role: String, content: String)? in
+            guard let r = m["role"] as? String, r == "user" || r == "assistant",
+                  let c = m["content"] as? String else { return nil }
             return (r, c)
         }
+        let messages = [(role: "system", content: SystemPrompt.text())] + turns
         let temperature = Float((body["temperature"] as? Double) ?? 0.7)
         activeRequest = id
 
