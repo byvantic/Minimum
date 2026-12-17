@@ -4,7 +4,7 @@
 #   scripts/release.sh 1.0.1
 #
 # 1. Sets the version in Resources/Info.plist (the build number goes up by one).
-# 2. Builds dist/Minimum.app (scripts/build-app.sh).
+# 2. Builds the app (scripts/build-app.sh, into ~/Library/Developer/Minimum/dist).
 # 3. Signs it with SIGN_ID (a codesigning identity; "-", the default, signs ad hoc for testing). If the
 #    identity is not in this Mac's keychain and SIGN_HOST names an ssh host that has it, the app is
 #    signed there in a visible Terminal window and brought back.
@@ -38,7 +38,7 @@ BUILD=$(( $(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$PLIST") + 1 ))
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" -c "Set :CFBundleVersion $BUILD" "$PLIST"
 
 ./scripts/build-app.sh
-APP_SRC="$(readlink dist)/Minimum.app"
+APP_SRC="$HOME/Library/Developer/Minimum/dist/Minimum.app"
 rm -rf "$OUT"; mkdir -p "$OUT"
 ditto --norsrc --noextattr "$APP_SRC" "$OUT/Minimum.app"
 APP="$OUT/Minimum.app"

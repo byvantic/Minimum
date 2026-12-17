@@ -1,15 +1,19 @@
 #!/bin/zsh
-# Builds dist/Minimum.app: native binary + bundled interface, signed and verified. The models are not
+# Builds ~/Library/Developer/Minimum/dist/Minimum.app: native binary + bundled interface, signed and verified. The models are not
 # bundled: the app downloads them on first launch (Sources/Minimum/ModelStore.swift).
 #
-#   FORCE=1       rebuild even if Minimum is running from dist/ (quit it first when you can)
+#   FORCE=1       rebuild even if the built Minimum is running (quit it first when you can)
 #   SIGN_ID=...   codesign identity (default: ad hoc "-"). An ad-hoc signature changes on every
 #                 build, so macOS may ask for the microphone again; `tccutil reset Microphone
 #                 au.com.vantic.minimum` clears a stale grant.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
-APP=dist/Minimum.app
+# Build output lives outside the repo: codesign refuses a bundle carrying the Finder metadata that
+# iCloud Drive and other file providers stamp on synced folders ("detritus not allowed").
+OUT="$HOME/Library/Developer/Minimum/dist"
+APP="$OUT/Minimum.app"
+mkdir -p "$OUT"
 
 # Replacing the bundle under a running app crashes it. Ask for a quit first.
 if [ "${FORCE:-0}" != 1 ] && pgrep -f "dist/Minimum\.app/Contents/MacOS/Minimum" >/dev/null 2>&1; then
@@ -19,16 +23,6 @@ fi
 
 [ -f Vendor/llama.cpp/build/src/libllama.a ] && [ -f Vendor/whisper.cpp/build/src/libwhisper.a ] || scripts/build-engines.sh
 
-# ~/Desktop is an iCloud Drive folder. The file provider stamps Finder metadata on whatever it holds,
-# even inside a `.nosync` folder, and codesign refuses a bundle carrying it ("detritus not allowed").
-# So the build output lives outside iCloud, in ~/Library/Developer/Minimum/dist, and `dist` points at it.
-OUT="$HOME/Library/Developer/Minimum/dist"
-if [ "$(readlink dist 2>/dev/null)" != "$OUT" ]; then
-    echo "› build output lives in $OUT (outside iCloud)"
-    mkdir -p "$OUT"
-    rm -rf dist dist.nosync
-    ln -s "$OUT" dist
-fi
 
 echo "› interface"
 LOG=$(mktemp /private/tmp/minimum-ui.XXXXXX)
@@ -60,8 +54,7 @@ done
 echo "› sign"
 if ! scripts/sign-app.sh "$APP" "${SIGN_ID:--}"; then
     echo "Signature check failed for $APP." >&2
-    echo "If iCloud re-stamped the bundle, make sure dist is a symlink to ~/Library/Developer/Minimum/dist and rebuild." >&2
     exit 1
 fi
 du -sh "$APP"
-echo "✓ $ROOT/$APP"
+echo "✓ $APP"

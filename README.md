@@ -285,8 +285,8 @@ You need a Mac with Apple silicon, **Xcode** (with its command line tools), **CM
 git clone https://github.com/vanticstudio/minimum.git
 cd minimum
 scripts/build-engines.sh   # fetches and builds llama.cpp and whisper.cpp, pinned versions
-scripts/build-app.sh       # builds the interface and the app into dist/Minimum.app
-open dist/Minimum.app
+scripts/build-app.sh       # builds the interface and the app
+open ~/Library/Developer/Minimum/dist/Minimum.app
 ```
 
 <details>

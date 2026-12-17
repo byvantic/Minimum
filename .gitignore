@@ -24,9 +24,8 @@ DerivedData/
 *.xcodeproj/
 *.xcarchive/
 
-# Build and release output. dist is a symlink to ~/Library/Developer/Minimum/dist, so no trailing slash.
+# Build and release output (builds go to ~/Library/Developer/Minimum, outside the repo).
 # appcast.xml is committed on purpose (scripts/release.sh copies it here for real releases only).
-/dist
 *.app/
 *.zip
 *.sha256
