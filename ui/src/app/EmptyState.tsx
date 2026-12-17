@@ -38,7 +38,7 @@ export const EmptyState = memo(function EmptyState({ llm, recording, transcribin
       <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, ease }}
         className="mt-6 flex items-center gap-2 font-display text-[15px] leading-5 tracking-[-0.01em] text-mid">
         {/* The brand lockup, drawn as a mask so it takes the line's grey; sized to the text's x-height. */}
-        <span role="img" aria-label="minimum" className="inline-block h-[13px] w-[65.5px] translate-y-px bg-current"
+        <span role="img" aria-label="minimum" className="inline-block h-[15.2px] w-[76.6px] -translate-y-[1.5px] bg-current"
           style={{ WebkitMaskImage: `url(${lockup})`, maskImage: `url(${lockup})`, WebkitMaskSize: 'contain', maskSize: 'contain',
             WebkitMaskRepeat: 'no-repeat', maskRepeat: 'no-repeat', WebkitMaskPosition: 'center', maskPosition: 'center' }} />
         <span aria-hidden className="size-[3px] rounded-full bg-current opacity-70" />
