@@ -8,7 +8,8 @@
 # 3. Signs it with the Apple Development certificate on the Mac Studio, in a Terminal window there,
 #    and brings it back. Run on the Studio itself, it signs locally. SIGN_ID=- signs ad hoc (testing).
 # 4. Zips it, signs the zip with the Sparkle update key (keychain account "minimum"), writes the
-#    SHA-256 the installer checks, and writes appcast.xml (the update feed) at the repo root.
+#    SHA-256 the installer checks, and writes appcast.xml (the update feed); for a real GitHub release
+#    it is also copied to the repo root, where installed copies read it.
 #
 # Output: ~/Library/Developer/Minimum/releases/v<version>/ and appcast.xml.
 # RELEASE_BASE (default https://github.com/vanticstudio/minimum) is where the zip will be downloaded
@@ -73,7 +74,7 @@ SIG="$("$BIN/sign_update" --account minimum "$OUT/Minimum.zip")"       # sparkle
 
 echo "› appcast"
 DATE="$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')"
-cat > appcast.xml <<EOF
+cat > "$OUT/appcast.xml" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
@@ -89,7 +90,9 @@ cat > appcast.xml <<EOF
   </channel>
 </rss>
 EOF
-cp appcast.xml "$OUT/appcast.xml"
+# Only a real release (served from GitHub) becomes the feed every installed copy reads; a local test
+# release keeps its feed next to its zip, for scripts/serve-local.sh.
+if [ "$BASE" = "https://github.com/vanticstudio/minimum" ]; then cp "$OUT/appcast.xml" appcast.xml; fi
 rm -rf "$APP"
 ls -lh "$OUT"
 echo "✓ Minimum $VERSION (build $BUILD) is ready in $OUT"

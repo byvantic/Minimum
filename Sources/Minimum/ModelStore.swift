@@ -6,25 +6,34 @@ import CryptoKit
 /// commit, and each file must match its SHA-256 fingerprint before Minimum will use it.
 enum ModelStore {
     struct File {
+        /// What the file is called on this Mac.
         let name: String
+        /// What it is called where it is downloaded from.
+        let remote: String
         let repo: String
         let commit: String
         let bytes: Int64
         let sha256: String
-        var url: URL { URL(string: "https://huggingface.co/\(repo)/resolve/\(commit)/\(name)")! }
+        /// Names earlier versions of Minimum kept it under; such a copy is renamed, not downloaded again.
+        var legacyNames: [String] = []
+        var url: URL { URL(string: "https://huggingface.co/\(repo)/resolve/\(commit)/\(remote)")! }
     }
 
     static let files: [File] = [
         File(name: Engine.modelFile,
+             remote: "DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic.Q4_K_S.gguf",
              repo: "mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF",
              commit: "8b9d295420a253e789ab41c3f6099d06a0a492be",
              bytes: 2_631_774_272,
-             sha256: "e8842aed765ab07566a6950f92abfae4955508a5e257518f179a08945c576236"),
+             sha256: "e8842aed765ab07566a6950f92abfae4955508a5e257518f179a08945c576236",
+             legacyNames: ["DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic.Q4_K_S.gguf"]),
         File(name: Engine.speechFile,
+             remote: "ggml-base.en-q5_1.bin",
              repo: "ggerganov/whisper.cpp",
              commit: "5359861c739e955e79d9a303bcbc70fb988958b1",
              bytes: 59_721_011,
-             sha256: "4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f"),
+             sha256: "4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f",
+             legacyNames: ["ggml-base.en-q5_1.bin"]),
     ]
 
     static var totalBytes: Int64 { files.reduce(0) { $0 + $1.bytes } }
@@ -86,12 +95,42 @@ enum ModelStore {
 
     static var allReady: Bool { files.allSatisfy(isVerified) }
 
-    /// After an update that changes the model, the old files are dead weight: anything in the Models
-    /// folder that is not one of today's files (or a partial download of one) is removed.
-    static func pruneStale() {
-        let keep = Set(files.flatMap { [$0.name, $0.name + ".part"] } + [".verified.json"])
+    /// A copy kept under an earlier name (and its partial download) moves to today's name, and its
+    /// fingerprint record moves with it: a rename keeps the size, date and inode the record checks.
+    static func migrateLegacyNames() {
+        lock.lock(); defer { lock.unlock() }
         let fm = FileManager.default
-        for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where !keep.contains(name) {
+        var marker = readMarker()
+        var changed = false
+        for f in files {
+            for old in f.legacyNames where old != f.name {
+                let from = dir.appendingPathComponent(old)
+                if fm.fileExists(atPath: from.path) {
+                    if fm.fileExists(atPath: path(f).path) { try? fm.removeItem(at: from) }
+                    else if (try? fm.moveItem(at: from, to: path(f))) != nil, let s = marker[old] { marker[f.name] = s; changed = true }
+                }
+                let fromPart = dir.appendingPathComponent(old + ".part")
+                if fm.fileExists(atPath: fromPart.path) {
+                    if fm.fileExists(atPath: partPath(f).path) || fm.fileExists(atPath: path(f).path) { try? fm.removeItem(at: fromPart) }
+                    else { try? fm.moveItem(at: fromPart, to: partPath(f)) }
+                }
+                if marker.removeValue(forKey: old) != nil { changed = true }
+            }
+        }
+        if changed, let d = try? JSONEncoder().encode(marker) { try? d.write(to: markerURL, options: .atomic) }
+    }
+
+    /// Files earlier versions downloaded that today's version no longer uses (an older model, say),
+    /// which are safe to delete. Only names listed here are ever removed: a file the app does not
+    /// recognise may belong to a newer copy of Minimum on the same Mac, so it is left alone.
+    static let retiredNames: [String] = []
+
+    /// After an update that changes the model, the old files are dead weight and are removed.
+    /// Files kept under an earlier name are renamed first, so they are never thrown away.
+    static func pruneStale() {
+        migrateLegacyNames()
+        let fm = FileManager.default
+        for name in retiredNames.flatMap({ [$0, $0 + ".part"] }) {
             try? fm.removeItem(at: dir.appendingPathComponent(name))
         }
     }

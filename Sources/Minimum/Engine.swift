@@ -7,8 +7,9 @@ final class Engine {
 
     enum State: String { case unloaded, loading, loaded, unloading }
 
-    static let modelFile = "DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic.Q4_K_S.gguf"
-    static let speechFile = "ggml-base.en-q5_1.bin"
+    /// The names the files are kept under on this Mac (see ModelStore for where they come from).
+    static let modelFile = "Minimum 1.0.gguf"
+    static let speechFile = "Minimum Voice.bin"
     static let modelName = "Minimum 1.0"
     static let quant = "Q4_K_S"
     /// The context window the model is loaded with (one place, used by `hello` and `mm_load`).

@@ -1,5 +1,4 @@
-# Models (fetched by scripts/fetch-models.sh)
-Model/
+# Models (downloaded by the app on first launch)
 *.gguf
 *.bin
 # Vendored engines (built by scripts/build-engines.sh)
@@ -15,7 +14,5 @@ ui/node_modules/
 .DS_Store
 .claude/settings.local.json
 .remember/
-Minimum_Brand_Pack.zip
 *.env
 .env*
-/Minimum_Brand_Pack/

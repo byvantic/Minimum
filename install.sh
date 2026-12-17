@@ -1,16 +1,20 @@
 #!/bin/bash
-# Installs Minimum on your Desktop.
+# Installs Minimum in your Applications folder.
 #
 #   curl -fsSL https://raw.githubusercontent.com/vanticstudio/minimum/main/install.sh | bash
 #
 # It downloads the latest release, checks it against its published SHA-256 and its code signature,
-# puts Minimum.app on your Desktop (replacing an older copy there) and opens it. Nothing else on your
-# Mac is changed. The model itself is downloaded by the app on first launch.
+# installs Minimum.app in /Applications (or ~/Applications when this account can't write there),
+# registers it with macOS so it appears in Launchpad and Spotlight, and opens it. To remove it, drag
+# it to the Bin like any other app. The model itself is downloaded by the app on first launch.
 set -euo pipefail
 
 BASE="${MINIMUM_BASE_URL:-https://github.com/vanticstudio/minimum}"
-DEST="$HOME/Desktop/Minimum.app"
 ID="au.com.vantic.minimum"
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+if [ -w /Applications ]; then APPS=/Applications; else APPS="$HOME/Applications"; mkdir -p "$APPS"; fi
+DEST="$APPS/Minimum.app"
+is_minimum() { [ "$(defaults read "$1/Contents/Info" CFBundleIdentifier 2>/dev/null)" = "$ID" ]; }
 
 bold=$'\033[1m'; dim=$'\033[2m'; off=$'\033[0m'
 step() { printf '%s›%s %s\n' "$dim" "$off" "$*"; }
@@ -50,13 +54,23 @@ if pgrep -xq Minimum; then
     pgrep -xq Minimum && fail "Minimum is still open. Quit it, then run the command again."
 fi
 
-step "Putting Minimum on your Desktop"
+# Never replace someone else's app that happens to be called Minimum.
+if [ -e "$DEST" ] && ! is_minimum "$DEST"; then
+    fail "There's already a different app called Minimum in $APPS. Move it, then run the command again."
+fi
+
+step "Installing in $APPS"
 rm -rf "$DEST"
 ditto "$tmp/app/Minimum.app" "$DEST"
 xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
+# One copy only: an older install elsewhere is removed so Launchpad and Spotlight show just this one.
+for old in "/Applications/Minimum.app" "$HOME/Applications/Minimum.app" "$HOME/Desktop/Minimum.app"; do
+    if [ "$old" != "$DEST" ] && [ -d "$old" ] && is_minimum "$old"; then rm -rf "$old"; fi
+done
+"$LSREGISTER" -f "$DEST" >/dev/null 2>&1 || true
 
 step "Opening it"
 open "$DEST"
 
-printf '\n%s✓ Minimum is on your Desktop.%s\n' "$bold" "$off"
+printf '\n%s✓ Minimum is installed in %s.%s\n' "$bold" "$APPS" "$off"
 printf '%s  On first launch it downloads the Minimum 1.0 model (2.69 GB) once. After that it runs offline.%s\n\n' "$dim" "$off"
