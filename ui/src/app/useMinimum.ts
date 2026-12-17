@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { onNative, send, type LlmState, type SetupState, type ThinkingLevel } from '@/lib/bridge'
+import { onNative, send, type Command, type LlmState, type SetupState, type ThinkingLevel } from '@/lib/bridge'
 
 export type Stats = { promptTokens: number; tokens: number; tps: number; seconds: number; promptMs: number; stopReason: number }
 export type Message = {
@@ -127,6 +127,9 @@ export function useMinimum() {
   const [chatId, setChatId] = useState<string>(() => uid())
 
   const activeId = useRef<string | null>(null) // the reply that the engine is writing right now
+  const llmRef = useRef<LlmState>('unloaded')
+  /** A question sent while the model was unloaded: it goes to the engine as soon as the load finishes. */
+  const queued = useRef<Extract<Command, { cmd: 'generate' }> | null>(null)
   const chatsRef = useRef<Conversation[]>([]) // always the newest list; written synchronously by commitChats
   const chatIdRef = useRef(chatId)
   const messagesRef = useRef<Message[]>([])
@@ -260,6 +263,7 @@ export function useMinimum() {
     const off = onNative((e) => {
       switch (e.type) {
         case 'hello':
+          llmRef.current = e.llm
           setLlm(e.llm)
           setSetup(e.setup)
           setModel({ name: e.model, quant: e.quant, bytes: e.modelBytes, context: e.context })
@@ -270,8 +274,10 @@ export function useMinimum() {
           break
         }
         case 'state':
+          llmRef.current = e.llm
           setLlm(e.llm)
           if (e.llm === 'unloaded') setLiveTps(0)
+          if (e.llm === 'loaded' && queued.current) { send(queued.current); queued.current = null }
           break
         case 'loaded':
           setLoadSeconds(e.seconds)
@@ -305,6 +311,15 @@ export function useMinimum() {
           break
         }
         case 'error':
+          // The load behind a queued question failed: that question's reply carries the error.
+          if (!e.id && queued.current) {
+            const id = queued.current.id
+            queued.current = null
+            if (id === activeId.current) {
+              activeId.current = null
+              setMessages((ms) => ms.map((m) => m.id === id ? { ...m, streaming: false, error: e.message } : m))
+            }
+          }
           if (e.id) {
             if (e.id !== activeId.current) break // a run the user already left: no message, no toast
             flushPending()
@@ -397,7 +412,13 @@ export function useMinimum() {
     activeId.current = reply.id
     resetRun()
     setLive({ prompt: Math.ceil(chars / CHARS_PER_TOKEN), reply: 0 })
-    send({ cmd: 'generate', id: reply.id, thinking, web, messages: history })
+    const cmd = { cmd: 'generate', id: reply.id, thinking, web, messages: history } as const
+    // Sending loads the model if it isn't loaded yet; the question waits for the load, then goes.
+    if (llmRef.current === 'loaded') send(cmd)
+    else {
+      queued.current = cmd
+      if (llmRef.current === 'unloaded') send({ cmd: 'load' })
+    }
     setMessages((ms) => [...ms, user, reply])
     return true
   }, [resetRun])
@@ -409,6 +430,7 @@ export function useMinimum() {
   const leaveChat = useCallback((keep: boolean) => {
     const running = activeId.current
     if (!running) return
+    queued.current = null
     send({ cmd: 'stop' })
     activeId.current = null
     const p = pending.current

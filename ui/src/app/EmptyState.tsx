@@ -52,7 +52,7 @@ export const EmptyState = memo(function EmptyState({ llm, recording, transcribin
       <p className="mt-3 max-w-[520px] text-balance text-[15px] leading-6 text-dim">
         {ready
           ? 'A capable mind with no account, no cloud and no filter. Your conversations never leave this Mac.'
-          : 'Runs entirely on this Mac. Load the model to begin.'}
+          : 'Runs entirely on this Mac. Ask anything and the model loads itself.'}
       </p>
       {/* The suggestions are an extra; in a short window they give way to the headline and the prompt. */}
       {ready && (

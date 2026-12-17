@@ -1,6 +1,7 @@
 import AppKit
 import WebKit
 import UniformTypeIdentifiers
+import Sparkle
 
 /// Hosts the bundled React interface in a WKWebView. Files are served from inside the
 /// app bundle through the `minimum://` scheme; nothing is fetched from the network.
@@ -24,6 +25,10 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     /// First-launch model download (the setup screen). Nil once the models are in place.
     private let downloader = ModelDownloader()
     private var adopting = false
+    /// Sparkle's updater, handed over by the app delegate (Settings › Updates).
+    var updater: SPUUpdater?
+    private var autoLoaded = false
+    private static let loadAtLaunchKey = "loadAtLaunch"
 
     init(engine: Engine) {
         self.engine = engine
@@ -78,6 +83,11 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     func stopRecordingIfNeeded() {
         micToken += 1
         if recorder.isRecording { _ = recorder.stop() }
+    }
+
+    /// Opens the settings sheet (Minimum › Settings…, ⌘,).
+    func openSettings() {
+        webView.evaluateJavaScript("window.__minimumSettings && window.__minimumSettings()")
     }
 
     /// Asks the interface to open a new conversation (File menu, ⌘N).
@@ -166,7 +176,12 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     // MARK: - JS → Native
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let body = message.body as? [String: Any], let cmd = body["cmd"] as? String else { return }
+        guard let body = message.body as? [String: Any] else { return }
+        handle(body)
+    }
+
+    private func handle(_ body: [String: Any]) {
+        guard let cmd = body["cmd"] as? String else { return }
         switch cmd {
         case "drag":
             // Sent from mousedown on an empty part of the chrome row, while the button is still held.
@@ -200,6 +215,25 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
                 "setup": setupSnapshot(),
             ])
             adoptIfNeeded()
+            // Settings › "Load when Minimum opens": once per launch, never on a page reload.
+            let launchLoad = !autoLoaded && UserDefaults.standard.bool(forKey: Self.loadAtLaunchKey)
+                && ModelStore.allReady && engine.state == .unloaded
+            autoLoaded = true
+            if launchLoad { handle(["cmd": "load"]) }
+        case "settings":
+            emitSettings()
+        case "setLoadAtLaunch":
+            UserDefaults.standard.set(body["on"] as? Bool ?? false, forKey: Self.loadAtLaunchKey)
+            emitSettings()
+        case "setAutoUpdates":
+            updater?.automaticallyChecksForUpdates = body["on"] as? Bool ?? true
+            emitSettings()
+        case "checkUpdates":
+            updater?.checkForUpdates()
+        case "revealModel":
+            NSWorkspace.shared.activateFileViewerSelecting([ModelStore.dir])
+        case "deleteModel":
+            deleteModel()
         case "setupStart":
             downloader.start()
         case "setupPause":
@@ -252,6 +286,43 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             _ = recorder.stop()
             emit("micState", ["recording": false])
         default: break
+        }
+    }
+
+    // MARK: - Settings
+
+    private func emitSettings() {
+        let info = Bundle.main.infoDictionary ?? [:]
+        var s: [String: Any] = [
+            "version": info["CFBundleShortVersionString"] as? String ?? "",
+            "build": info["CFBundleVersion"] as? String ?? "",
+            "modelReady": ModelStore.allReady,
+            "modelBytes": ModelStore.bytesOnDisk,
+            "free": ModelStore.freeBytes,
+            "loadAtLaunch": UserDefaults.standard.bool(forKey: Self.loadAtLaunchKey),
+            "autoUpdates": updater?.automaticallyChecksForUpdates ?? false,
+            "canUpdate": updater != nil,
+        ]
+        if let d = updater?.lastUpdateCheckDate { s["lastCheck"] = d.timeIntervalSince1970 * 1000 }
+        emit("settings", s)
+    }
+
+    /// Settings › Delete model: unloads it, removes the downloaded files (and any partial download),
+    /// and sends the interface back to the setup screen. The app and the conversations stay.
+    private func deleteModel() {
+        downloader.pause()
+        stopRecordingIfNeeded()
+        engine.unload { [weak self] in
+            for f in ModelStore.files {
+                try? FileManager.default.removeItem(at: ModelStore.path(f))
+                try? FileManager.default.removeItem(at: ModelStore.partPath(f))
+            }
+            ModelStore.pruneStale()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.emit("setup", self.setupSnapshot("needed"))
+                self.emitSettings()
+            }
         }
     }
 

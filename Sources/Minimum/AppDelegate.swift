@@ -45,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, SPUU
         if !window.setFrameUsingName("MinimumMainWindow") { window.center() }
 
         controller = WebController(engine: Engine.shared)
+        controller.updater = Engine.isPackaged ? updater.updater : nil
         let container = NSView(frame: frame)
         container.wantsLayer = true
         controller.webView.frame = container.bounds
@@ -140,6 +141,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, SPUU
 
     // MARK: - Menu
 
+    @objc private func openSettings() {
+        controller?.openSettings()
+    }
+
     @objc private func newConversation() {
         controller?.newConversation()
     }
@@ -153,6 +158,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, SPUU
         let check = NSMenuItem(title: "Check for Updates…", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: "")
         check.target = updater
         appMenu.addItem(check)
+        appMenu.addItem(.separator())
+        let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        settings.target = self
+        appMenu.addItem(settings)
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide Minimum", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())

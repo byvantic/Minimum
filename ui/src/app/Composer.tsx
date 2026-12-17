@@ -33,7 +33,6 @@ const sameInputs = ({ m: a }: { m: Minimum }, { m: b }: { m: Minimum }) => (
 /** The React Bits PromptBar, with a VoicePill driven by the native microphone and whisper. */
 function ComposerView({ m }: { m: Minimum }) {
   const { llm, generating, mic, transcript, liveTranscript, micStopSignal, getMicLevel, ask, stop, notify, newChat, unload, micStart, micStop, micCancel } = m
-  const ready = llm === 'loaded'
   const effort = useRef('Balanced')
   const [dictating, setDictating] = useState(false)
   const [cancelTick, setCancelTick] = useState(0)
@@ -71,14 +70,15 @@ function ComposerView({ m }: { m: Minimum }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  // Sending works whatever the model's state: if it isn't loaded, the question loads it and waits.
   const onSend = useCallback((text: string) => {
-    if (!ready) {
+    if (llm === 'unloading') {
       // Refusing keeps the draft in the box instead of erasing it behind a toast.
-      notify(llm === 'loading' ? 'The model is still loading.' : 'Load the model first.')
+      notify('The model is unloading. Send again in a moment.')
       return false
     }
     return ask(text, LEVELS[effort.current] ?? 'balanced', webRef.current)
-  }, [ready, llm, notify, ask])
+  }, [llm, notify, ask])
   const onEffortChange = useCallback((e: string) => { effort.current = e }, [])
   const onCommand = useCallback((k: string) => (k === 'new' ? newChat() : k === 'unload' ? unload() : undefined), [newChat, unload])
 
@@ -115,9 +115,8 @@ function ComposerView({ m }: { m: Minimum }) {
 
   const placeholder = transcribing ? 'Transcribing…'
     : dictating || mic.recording ? 'Listening…'
-    : ready ? 'Ask anything'
     : llm === 'loading' ? 'Loading the model…'
-    : 'Load the model to start'
+    : 'Ask anything'
 
   return (
     <PromptBar

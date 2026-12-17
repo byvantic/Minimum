@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { HugeiconsIcon } from '@hugeicons/react'
-import { Delete02Icon, PencilEdit02Icon } from '@hugeicons/core-free-icons'
+import { Delete02Icon, PencilEdit02Icon, Settings02Icon } from '@hugeicons/core-free-icons'
 import HoldButton from '@/components/HoldButton'
 import SwipeRow from '@/components/SwipeRow'
 import WarmTooltip, { WarmTooltipGroup } from '@/components/WarmTooltip'
@@ -69,7 +69,7 @@ const ChatRow = memo(function ChatRow({ id, title, active, index, onOpen, onDele
   )
 })
 
-function SidebarImpl({ m }: { m: Minimum }) {
+function SidebarImpl({ m, onOpenSettings }: { m: Minimum; onOpenSettings: () => void }) {
   const { chats, chatId, newChat, openChat, deleteChat, deleteAll } = m
   const groups = useMemo(() => group(chats), [chats])
 
@@ -119,14 +119,23 @@ function SidebarImpl({ m }: { m: Minimum }) {
         ))}
       </div>
 
-      <div className="shrink-0 border-t border-line p-3">
-        <HoldButton size="sm" holdTime={1500} radius={12} onHold={onHold} disabled={chats.length === 0 && !swept}
-          backgroundColor="rgba(28,28,30,0.045)" fillColor="#1C1C1E" textColor="#48484C" fillTextColor="#ffffff"
-          icon={<HugeiconsIcon icon={Delete02Icon} size={15} />} doneLabel="All deleted" resetAfter={900} glow={false}
-          className="w-full">
-          Hold to delete all
-        </HoldButton>
-      </div>
+      {/* Footer: Settings at the left, then hold-to-delete-all, both 36px tall on the same grey surface. */}
+      <WarmTooltipGroup>
+        <div className="flex shrink-0 items-center gap-2 border-t border-line p-3">
+          <WarmTooltip content="Settings" shortcut="⌘," side="top" surfaceColor={INK} inkColor="#F1F1F3" size="sm">
+            <button type="button" onClick={onOpenSettings} aria-label="Settings"
+              className="grid size-9 shrink-0 place-items-center rounded-[12px] bg-[rgba(28,28,30,0.045)] text-dim transition-[color,background-color,transform] duration-150 hover:bg-[rgba(28,28,30,0.08)] hover:text-text active:scale-95">
+              <HugeiconsIcon icon={Settings02Icon} size={16} strokeWidth={1.8} />
+            </button>
+          </WarmTooltip>
+          <HoldButton size="sm" holdTime={1500} radius={12} onHold={onHold} disabled={chats.length === 0 && !swept}
+            backgroundColor="rgba(28,28,30,0.045)" fillColor="#1C1C1E" textColor="#48484C" fillTextColor="#ffffff"
+            icon={<HugeiconsIcon icon={Delete02Icon} size={15} />} doneLabel="All deleted" resetAfter={900} glow={false}
+            className="min-w-0 flex-1">
+            Hold to delete all
+          </HoldButton>
+        </div>
+      </WarmTooltipGroup>
     </aside>
   )
 }
@@ -136,6 +145,6 @@ function SidebarImpl({ m }: { m: Minimum }) {
 export const Sidebar = memo(
   SidebarImpl,
   (a, b) =>
-    a.m.chats === b.m.chats && a.m.chatId === b.m.chatId && a.m.newChat === b.m.newChat &&
+    a.onOpenSettings === b.onOpenSettings && a.m.chats === b.m.chats && a.m.chatId === b.m.chatId && a.m.newChat === b.m.newChat &&
     a.m.openChat === b.m.openChat && a.m.deleteChat === b.m.deleteChat && a.m.deleteAll === b.m.deleteAll,
 )

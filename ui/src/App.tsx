@@ -8,6 +8,7 @@ import { MessageView } from '@/app/MessageView'
 import { Composer } from '@/app/Composer'
 import { EmptyState } from '@/app/EmptyState'
 import { SetupScreen } from '@/app/SetupScreen'
+import { SettingsPanel } from '@/app/SettingsPanel'
 import { send } from '@/lib/bridge'
 
 const focusPrompt = () => document.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true })
@@ -98,6 +99,18 @@ export default function App() {
   }, [m.setup])
   const finishSetup = useCallback(() => { setSetupOpen(false); load() }, [load])
 
+  // Settings: the gear in the sidebar, or ⌘, (from the app menu or a key that reaches the page).
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const openSettings = useCallback(() => setSettingsOpen(true), [])
+  const closeSettings = useCallback(() => setSettingsOpen(false), [])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.metaKey && e.key === ',') { e.preventDefault(); setSettingsOpen(true) } }
+    window.addEventListener('keydown', onKey)
+    ;(window as unknown as { __minimumSettings: () => void }).__minimumSettings = () => setSettingsOpen(true)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  useEffect(() => { if (setupOpen) setSettingsOpen(false) }, [setupOpen])
+
   const empty = m.messages.length === 0
 
   if (setupOpen === null) return <div data-drag="" className="h-full bg-ink" />
@@ -111,7 +124,7 @@ export default function App() {
 
   return (
     <div className="flex h-full bg-ink">
-      <Sidebar m={m} />
+      <Sidebar m={m} onOpenSettings={openSettings} />
       <div className="@container/main relative flex min-w-0 flex-1 flex-col">
         <header data-drag="" className="relative z-20 flex h-[52px] shrink-0 items-center border-b border-line px-6">
           <Header m={m} />
@@ -149,6 +162,8 @@ export default function App() {
           </span>
         </div>
       </div>
+
+      <AnimatePresence>{settingsOpen && <SettingsPanel key="settings" onClose={closeSettings} />}</AnimatePresence>
 
       <SwipeToast key={m.toast?.n ?? 0} open={toastOpen} onClose={() => setToastOpen(false)}
         title={m.toast?.text} background="#1C1C1E" color="#F1F1F3" fuseColor="rgba(241,241,243,0.5)"

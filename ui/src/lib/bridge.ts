@@ -8,11 +8,15 @@ export type ThinkingLevel = 'instant' | 'balanced' | 'ultra'
 
 /** First-launch model download. `done` and `total` are bytes; `speed` bytes per second; `eta` seconds. */
 export type SetupPhase = 'needed' | 'downloading' | 'verifying' | 'ready' | 'error'
+/** Settings page: what the native side knows. Bytes for sizes; `lastCheck` in ms since 1970. */
+export type SettingsInfo = { version: string; build: string; modelReady: boolean; modelBytes: number; free: number
+  loadAtLaunch: boolean; autoUpdates: boolean; canUpdate: boolean; lastCheck?: number }
 export type SetupState = { phase: SetupPhase; done: number; total: number; free: number; speed?: number; eta?: number; message?: string }
 
 export type NativeEvent =
   | { type: 'hello'; llm: LlmState; model: string; quant: string; modelBytes: number; context: number; setup: SetupState }
   | ({ type: 'setup' } & SetupState)
+  | ({ type: 'settings' } & SettingsInfo)
   | { type: 'state'; llm: LlmState }
   | { type: 'loaded'; seconds: number; context: number }
   | { type: 'delta'; id: string; text: string; tokens: number; tps: number }
@@ -34,6 +38,12 @@ export type Command =
   | { cmd: 'load' }
   | { cmd: 'setupStart' }
   | { cmd: 'setupPause' }
+  | { cmd: 'settings' }
+  | { cmd: 'setLoadAtLaunch'; on: boolean }
+  | { cmd: 'setAutoUpdates'; on: boolean }
+  | { cmd: 'checkUpdates' }
+  | { cmd: 'revealModel' }
+  | { cmd: 'deleteModel' }
   | { cmd: 'unload' }
   | { cmd: 'stop' }
   | { cmd: 'generate'; id: string; messages: { role: string; content: string }[]; thinking: ThinkingLevel; web: boolean }
@@ -103,6 +113,15 @@ function mock(c: Command) {
         window.__minimum!.receive({ type: 'setup', ...mockSetup('verifying') })
         emit({ type: 'setup', ...mockSetup('ready') }, 900)
       }, 250)
+      break
+    case 'settings':
+      emit({ type: 'settings', version: '1.0.1', build: '3', modelReady: mockDone >= MOCK_TOTAL, modelBytes: mockDone, free: 412e9,
+        loadAtLaunch: localStorage.getItem('mock.loadAtLaunch') === '1', autoUpdates: true, canUpdate: true, lastCheck: Date.now() - 3.6e6 }, 30)
+      break
+    case 'setLoadAtLaunch': localStorage.setItem('mock.loadAtLaunch', c.on ? '1' : '0'); break
+    case 'deleteModel':
+      mockDone = 0; mockState = 'unloaded'
+      emit({ type: 'state', llm: 'unloaded' }); emit({ type: 'setup', ...mockSetup('needed') }, 300)
       break
     case 'setupPause':
       clearInterval(mockTimer)
