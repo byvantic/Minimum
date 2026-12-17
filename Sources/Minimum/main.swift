@@ -5,6 +5,10 @@ import CEngine
 ModelStore.migrateLegacyNames()
 
 // `Minimum --selftest` exercises the engine headlessly: load, generate, transcribe, unload.
+if CommandLine.arguments.contains("--thinkbench") {
+    ThinkBench.run()
+    exit(0)
+}
 if CommandLine.arguments.contains("--selftest") {
     SelfTest.run()
     exit(0)

@@ -426,6 +426,8 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         // Thinking level from the prompt bar. Instant skips thinking; Ultra may think four times longer.
         let level = (body["thinking"] as? String) ?? "balanced"
         let thinkBudget = level == "instant" ? 0 : level == "ultra" ? 4096 : 1024
+        // Balanced thinks briefly and to the point; Ultra is left to deliberate as long as it likes.
+        let thinkOpener = level == "balanced" ? "We need to" : ""
         let temperature: Float = level == "instant" ? 0.7 : 0.6
         activeRequest = id
 
@@ -443,7 +445,8 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         }
         timer.resume()
 
-        engine.generate(messages: messages, temperature: temperature, maxTokens: 8192, thinkBudget: thinkBudget, onPiece: { piece, n, ms in
+        engine.generate(messages: messages, temperature: temperature, maxTokens: 8192, thinkBudget: thinkBudget,
+                        thinkOpener: thinkOpener, onPiece: { piece, n, ms in
             buffer.append(piece, tokens: n, ms: ms)
         }, completion: { [weak self] result in
             DispatchQueue.main.async {

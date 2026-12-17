@@ -156,7 +156,11 @@ final class Engine {
         init(_ f: @escaping (String, Int, Double) -> Void) { onPiece = f }
     }
 
+    /// `thinkOpener`: words written at the start of the model's thinking. With any system prompt this
+    /// model otherwise opens every reply with a long numbered "Thinking Process" that recites its
+    /// instructions (a median 16 s on an M4 Pro); opening with "We need to" keeps it to a few lines (2 s).
     func generate(messages: [(role: String, content: String)], temperature: Float, maxTokens: Int, thinkBudget: Int = 1024,
+                  thinkOpener: String = "",
                   onPiece: @escaping (_ text: String, _ tokens: Int, _ decodeMs: Double) -> Void,
                   completion: @escaping (Result<Stats, Error>) -> Void) {
         llmQueue.async {
@@ -178,6 +182,8 @@ final class Engine {
                 let box = Unmanaged.passRetained(sink)
                 defer { box.release() }
 
+                // Set on the engine's own queue, so it always belongs to this reply and no other.
+                mm_set_think_prefix(thinkOpener)
                 var stats = mm_stats()
                 let rc = rolePtrs.withUnsafeMutableBufferPointer { rp in
                     contentPtrs.withUnsafeMutableBufferPointer { cp in

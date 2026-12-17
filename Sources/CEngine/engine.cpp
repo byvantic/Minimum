@@ -162,6 +162,12 @@ void mm_shutdown(void) {
     g_stt_abort = true;
 }
 
+static std::string g_think_prefix;
+void mm_set_think_prefix(const char * prefix) {
+    std::lock_guard<std::mutex> lock(g_llm_mutex);
+    g_think_prefix = prefix ? prefix : "";
+}
+
 int32_t mm_generate(const char * const * roles, const char * const * contents, int32_t n_messages,
                     float temperature, int32_t max_tokens, int32_t think_budget,
                     mm_piece_cb on_piece, void * user, mm_stats * out) {
@@ -210,6 +216,7 @@ int32_t mm_generate(const char * const * roles, const char * const * contents, i
         const size_t tail_from = prompt.size() > 32 ? prompt.size() - 32 : 0;
         template_opens_think = prompt.find("<think>", tail_from) != std::string::npos;
         if (think_budget <= 0) prompt += template_opens_think ? "\n</think>\n\n" : "<think>\n\n</think>\n\n";
+        else if (!g_think_prefix.empty()) prompt += (template_opens_think ? "\n" : "<think>\n") + g_think_prefix;
 
         // Tokenize (the size check below must see the finished prompt, think prefix included).
         n_prompt = -llama_tokenize(vocab, prompt.c_str(), (int32_t)prompt.size(), nullptr, 0, true, true);
@@ -275,7 +282,8 @@ int32_t mm_generate(const char * const * roles, const char * const * contents, i
     // Thinking budget: a small reasoning model can deliberate in circles. Once it has thought for
     // THINK_BUDGET tokens without closing </think>, we write the close ourselves and make it answer.
     const int THINK_BUDGET = think_budget;
-    const bool prompt_opens_think = think_budget > 0 && template_opens_think;
+    const bool prefixed = think_budget > 0 && !g_think_prefix.empty();
+    const bool prompt_opens_think = think_budget > 0 && (template_opens_think || prefixed);
     std::string gen;          // everything generated so far, for think tracking
     int think_tokens = 0;
     bool think_closed = think_budget <= 0;
@@ -286,6 +294,10 @@ int32_t mm_generate(const char * const * roles, const char * const * contents, i
     double first_ms = -1;
     auto steady_ms = [&] { return first_ms < 0 ? 0.0 : ms_since(t1) - first_ms; };
     std::string pending;
+    if (prefixed && on_piece) {
+        const std::string shown = (template_opens_think ? std::string() : std::string("<think>\n")) + g_think_prefix;
+        on_piece(shown.data(), (int32_t)shown.size(), 0, 0.0, user);
+    }
     llama_pos pos = n_prompt;
     const int limit = max_tokens > 0 ? max_tokens : n_ctx;
     int rc = 0;                               // becomes -5 if decoding fails part-way

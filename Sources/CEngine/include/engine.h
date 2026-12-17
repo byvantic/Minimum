@@ -36,6 +36,10 @@ int32_t mm_context_size(void);
 // Returns 0 on success; -4 when the newest message alone does not fit, -5 when decoding failed
 // part-way (the text already streamed is valid), -9 when the engine is shutting down.
 // think_budget: 0 = no thinking (Instant), N > 0 = close the think block after N thinking tokens.
+// Words the engine writes at the start of the model's thinking (after its <think> tag) on every reply
+// that thinks. Steers a small reasoning model into a short, plain style of thinking. NULL or "" clears it.
+void mm_set_think_prefix(const char * prefix);
+
 int32_t mm_generate(const char * const * roles, const char * const * contents, int32_t n_messages,
                     float temperature, int32_t max_tokens, int32_t think_budget,
                     mm_piece_cb on_piece, void * user, mm_stats * out_stats);
