@@ -254,6 +254,7 @@ function SendGlyph({ busy, morphDuration, squash, tilt }: SendGlyphProps) {
 
 const STYLE = `
 @keyframes prompt-bar-pop { from { opacity: 0; transform: translateY(4px) scale(0.98); } }
+@keyframes prompt-bar-word { from { opacity: 0; filter: blur(5px); } }
 @keyframes prompt-bar-tide {
   to { background-position: 100% 50%; }
 }
@@ -514,7 +515,7 @@ const PromptBar: React.FC<PromptBarProps> = ({
     const rect = e.currentTarget.getBoundingClientRect();
     const k = (e.clientX - rect.left - 14) / Math.max(1, rect.width - 28);
     const position = efforts.length > 1 ? Math.min(1, Math.max(0, k)) : 0;
-    e.currentTarget.style.setProperty('--pb-drag', String(position));
+    // The knob glides to the nearest stop rather than tracking the pointer (nothing follows the cursor).
     setEffort(Math.round(position * (efforts.length - 1)));
   };
   const onEffortKey = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -568,12 +569,20 @@ const PromptBar: React.FC<PromptBarProps> = ({
   // transcript replaces it, and an empty one (silence or cancel) just restores that draft.
   const dictBase = useRef<string | null>(null);
   const joinDictation = (base: string, t: string) => (!t ? base : base.trim() ? `${base.trimEnd()} ${t}` : t);
+  // While dictating, the text is drawn by an overlay so each newly heard word can ease in
+  // (fade and unblur) instead of appearing like typing; the textarea underneath holds the same text.
+  const [liveView, setLiveView] = useState<{ base: string; text: string } | null>(null);
+  const liveLayer = useRef<HTMLDivElement>(null);
   const lastLive = useRef(live?.n);
   useEffect(() => {
     if (!live || live.n === lastLive.current) return;
     lastLive.current = live.n;
     if (dictBase.current === null) dictBase.current = draft;
     setDraft(joinDictation(dictBase.current, live.text));
+    setLiveView({ base: dictBase.current, text: live.text });
+  });
+  useLayoutEffect(() => {
+    if (liveLayer.current && inputRef.current) liveLayer.current.scrollTop = inputRef.current.scrollTop;
   });
   const lastInsert = useRef(insert?.n);
   useEffect(() => {
@@ -582,6 +591,7 @@ const PromptBar: React.FC<PromptBarProps> = ({
     const base = dictBase.current ?? draft;
     dictBase.current = null;
     setDraft(joinDictation(base, insert.text));
+    setLiveView(null);
     if (insert.text) focusInput();
   });
 
@@ -709,7 +719,7 @@ const PromptBar: React.FC<PromptBarProps> = ({
                 aria-valuemax={efforts.length - 1}
                 aria-valuenow={effortIndex}
                 aria-valuetext={level}
-                style={{ '--pb-position': `var(--pb-drag, ${fraction})` } as CSSProperties}
+                style={{ '--pb-position': fraction } as CSSProperties}
                 onPointerDown={e => {
                   if (e.button !== 0 || !e.isPrimary) return;
                   e.currentTarget.setPointerCapture(e.pointerId);
@@ -719,11 +729,10 @@ const PromptBar: React.FC<PromptBarProps> = ({
                 onPointerMove={e => {
                   if (e.currentTarget.hasPointerCapture(e.pointerId)) effortFromPointer(e);
                 }}
-                onLostPointerCapture={e => e.currentTarget.style.removeProperty('--pb-drag')}
                 onKeyDown={onEffortKey}
               >
                 <span className="absolute inset-y-2 inset-x-3.5 pointer-events-none before:absolute before:inset-y-0 before:-inset-x-3.5 before:rounded-full before:[background:color-mix(in_srgb,var(--pb-ink)_9%,transparent)] group-focus-visible/track:before:[outline:1px_solid_color-mix(in_srgb,var(--pb-ink)_25%,transparent)] group-focus-visible/track:before:[outline-offset:2px]">
-                  <span className="absolute inset-y-0 -inset-x-3.5 rounded-full [background:color-mix(in_srgb,var(--pb-ink)_20%,transparent)] [clip-path:inset(0_calc((1-var(--pb-position))*(100%-28px))_0_0_round_14px)] motion-safe:[transition:clip-path_200ms_cubic-bezier(0.23,1,0.32,1)] group-active/track:transition-none">
+                  <span className="absolute inset-y-0 -inset-x-3.5 rounded-full [background:color-mix(in_srgb,var(--pb-ink)_20%,transparent)] [clip-path:inset(0_calc((1-var(--pb-position))*(100%-28px))_0_0_round_14px)] motion-safe:[transition:clip-path_320ms_cubic-bezier(0.23,1,0.32,1)]">
                     <span
                       className="absolute inset-0 rounded-full [background:var(--pb-fill)] [background-size:160%_100%] opacity-0 data-[max]:opacity-100 motion-safe:[transition:opacity_var(--pb-fade)] motion-safe:[animation:prompt-bar-tide_3.4s_ease-in-out_infinite_alternate] motion-safe:[animation-play-state:paused] motion-safe:data-[max]:[animation-play-state:running]"
                       data-max={maxed ? '' : undefined}
@@ -737,7 +746,7 @@ const PromptBar: React.FC<PromptBarProps> = ({
                       style={{ left: (100 * i) / Math.max(1, efforts.length - 1) + '%' }}
                     />
                   ))}
-                  <span className="absolute top-1/2 [left:calc(100%*var(--pb-position))] size-[22px] -mt-[11px] -ml-[11px] rounded-full bg-white [box-shadow:0_1px_3px_rgb(0_0_0/14%),0_3px_8px_rgb(0_0_0/12%)] motion-safe:[transition:left_200ms_cubic-bezier(0.23,1,0.32,1)] group-active/track:transition-none" />
+                  <span className="absolute top-1/2 [left:calc(100%*var(--pb-position))] size-[22px] -mt-[11px] -ml-[11px] rounded-full bg-white [box-shadow:0_1px_3px_rgb(0_0_0/14%),0_3px_8px_rgb(0_0_0/12%)] motion-safe:[transition:left_340ms_cubic-bezier(0.34,1.32,0.64,1),scale_160ms_cubic-bezier(0.23,1,0.32,1)] group-active/track:scale-[0.92]" />
                 </span>
               </div>
             </>
@@ -845,25 +854,38 @@ const PromptBar: React.FC<PromptBarProps> = ({
           </div>
         ) : null}
 
-        <textarea
-          ref={inputRef}
-          className="block box-border w-full resize-none border-0 bg-transparent px-2 py-0 text-[15px] tracking-[-0.015em] leading-[22px] text-inherit outline-none [font-family:inherit] [overflow-wrap:anywhere] placeholder:[color:color-mix(in_srgb,var(--pb-ink)_58%,transparent)] [@media(pointer:coarse)]:text-[16px]"
-          rows={1}
-          value={draft}
-          placeholder={listening ? 'Listening…' : placeholder}
-          aria-label="Prompt"
-          aria-autocomplete="list"
-          aria-controls={open ? menuId : undefined}
-          aria-activedescendant={open && list.length ? `${menuId}-${cursor}` : undefined}
-          onChange={e => {
-            setDraft(e.target.value);
-            if (maxed && !reduce && sparkBoost > 0) charge.current = Math.min(1, charge.current + 0.38 * sparkBoost);
-            setDismissed(false);
-            closeMenus();
-            setActive(0);
-          }}
-          onKeyDown={onKeyDown}
-        />
+        <div className="relative">
+          <textarea
+            ref={inputRef}
+            className={`block box-border w-full resize-none border-0 bg-transparent px-2 py-0 text-[15px] tracking-[-0.015em] leading-[22px] text-inherit outline-none [font-family:inherit] [overflow-wrap:anywhere] placeholder:[color:color-mix(in_srgb,var(--pb-ink)_58%,transparent)] [@media(pointer:coarse)]:text-[16px] ${liveView ? '[color:transparent] [caret-color:transparent]' : ''}`}
+            rows={1}
+            value={draft}
+            placeholder={listening ? 'Listening…' : placeholder}
+            aria-label="Prompt"
+            aria-autocomplete="list"
+            aria-controls={open ? menuId : undefined}
+            aria-activedescendant={open && list.length ? `${menuId}-${cursor}` : undefined}
+            onChange={e => {
+              setDraft(e.target.value);
+              if (maxed && !reduce && sparkBoost > 0) charge.current = Math.min(1, charge.current + 0.38 * sparkBoost);
+              setDismissed(false);
+              closeMenus();
+              setActive(0);
+            }}
+            onKeyDown={onKeyDown}
+            onScroll={e => { if (liveLayer.current) liveLayer.current.scrollTop = e.currentTarget.scrollTop; }}
+          />
+          {liveView ? (
+            <div ref={liveLayer} aria-hidden="true"
+              className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap px-2 py-0 text-[15px] tracking-[-0.015em] leading-[22px] [font-family:inherit] [overflow-wrap:anywhere] [@media(pointer:coarse)]:text-[16px]">
+              {liveView.base.trim() ? `${liveView.base.trimEnd()} ` : ''}
+              {liveView.text.split(/(\s+)/).map((t, i) => (/^\s*$/.test(t) ? t : (
+                // Keyed by position and word: a word whisper revises eases in again, settled ones stay put.
+                <span key={`${i}:${t}`} className="motion-safe:[animation:prompt-bar-word_320ms_cubic-bezier(0.23,1,0.32,1)_both]">{t}</span>
+              )))}
+            </div>
+          ) : null}
+        </div>
 
         <div className="flex items-center gap-2 @max-[328px]/prompt:gap-0.5">
           {hidePlus ? null : (
