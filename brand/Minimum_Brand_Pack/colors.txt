@@ -1,0 +1,13 @@
+Minimum palette
+
+Charcoal    #1C1C1E
+Ink         #0B0B0C
+Slate       #303032
+Light Gray  #E6E6E8
+Mist        #D2D2D6
+Mid Gray    #8A8A8E
+Mark on light icon  #141415
+
+Icon dark gradient: #313133 to #0C0C0D
+Icon light gradient: #F1F1F3 to #D3D3D7
+Wordmark font: Inter Display Medium, tracking minus 1 percent

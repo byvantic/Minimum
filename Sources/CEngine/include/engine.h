@@ -1,0 +1,48 @@
+// Minimum engine: a tiny C surface over llama.cpp (chat) and whisper.cpp (speech).
+// Everything runs in-process; there is no server and no network.
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+    int32_t prompt_tokens;
+    int32_t generated_tokens;
+    double  prompt_ms;      // prefill time
+    double  generate_ms;    // decode time
+    int32_t stop_reason;    // 0 = end of turn, 1 = stopped by user, 2 = token limit, 3 = context full, -1 = error
+} mm_stats;
+
+// Called for every decoded piece of text. Only complete UTF-8 characters are emitted.
+// n_generated and decode_ms come from the engine's own clock, so live speed matches the final figure.
+typedef void (*mm_piece_cb)(const char * piece, int32_t length, int32_t n_generated, double decode_ms, void * user);
+
+// ---- language model ----
+void mm_backend_init(void);
+// 0 on success. n_ctx <= 0 picks a default.
+int32_t mm_load(const char * gguf_path, int32_t n_ctx);
+void    mm_unload(void);
+bool    mm_is_loaded(void);
+int32_t mm_context_size(void);
+
+// Generates an assistant turn for the given conversation. Blocks until finished.
+int32_t mm_generate(const char * const * roles, const char * const * contents, int32_t n_messages,
+                    float temperature, int32_t max_tokens,
+                    mm_piece_cb on_piece, void * user, mm_stats * out_stats);
+// Asks a running mm_generate to stop at the next token. Safe from any thread.
+void    mm_request_stop(void);
+
+// ---- speech to text ----
+int32_t mw_load(const char * model_path);
+void    mw_unload(void);
+bool    mw_is_loaded(void);
+// pcm: mono float32 at 16 kHz. Returns a malloc'd UTF-8 string (free with mm_free) or NULL.
+char *  mw_transcribe(const float * pcm, int32_t n_samples);
+void    mm_free(void * p);
+
+#ifdef __cplusplus
+}
+#endif

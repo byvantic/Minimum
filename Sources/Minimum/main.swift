@@ -1,0 +1,15 @@
+import AppKit
+import CEngine
+
+// `Minimum --selftest` exercises the engine headlessly: load, generate, transcribe, unload.
+if CommandLine.arguments.contains("--selftest") {
+    SelfTest.run()
+    exit(0)
+}
+
+// Minimum is a plain AppKit app: one window, one bundled model.
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+app.run()

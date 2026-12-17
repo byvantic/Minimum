@@ -1,0 +1,18 @@
+# Models (fetched by scripts/fetch-models.sh)
+Model/
+*.gguf
+*.bin
+# Vendored engines (built by scripts/build-engines.sh)
+Vendor/
+# Build output
+.build/
+dist/
+ui/dist/
+ui/node_modules/
+# Local
+.DS_Store
+.claude/settings.local.json
+.remember/
+Minimum_Brand_Pack.zip
+*.env
+.env*
