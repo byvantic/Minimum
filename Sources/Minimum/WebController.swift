@@ -17,6 +17,10 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     /// Bumped on every mic start, stop and cancel. A microphone-permission answer that arrives late
     /// (the system prompt takes focus, so the pill cancels first) is ignored instead of starting a ghost recording.
     private var micToken = 0
+    /// The latest left-button press in the window, for `drag`: the bridge message arrives after WebKit
+    /// has handled the event, so AppKit's current event is no longer the press.
+    private var lastMouseDown: NSEvent?
+    private var mouseMonitor: Any?
 
     init(engine: Engine) {
         self.engine = engine
@@ -28,6 +32,10 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         super.init()
 
         content.add(WeakHandler(self), name: "minimum")
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
+            self?.lastMouseDown = e
+            return e
+        }
         // Debug only: forward page errors and console.error/warn to stderr.
         if ProcessInfo.processInfo.environment["MINIMUM_DEBUG"] != nil {
             let js = """
@@ -134,6 +142,13 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let cmd = body["cmd"] as? String else { return }
         switch cmd {
+        case "drag":
+            // Sent from mousedown on an empty part of the chrome row, while the button is still held.
+            if let w = webView.window, let e = lastMouseDown, e.window === w, NSEvent.pressedMouseButtons & 1 == 1 {
+                w.performDrag(with: e)
+            }
+        case "zoom":
+            webView.window?.performZoom(nil)
         case "jslog":
             FileHandle.standardError.write("js[\(body["level"] ?? "")] \(body["text"] ?? "")\n".data(using: .utf8)!)
         case "hello":

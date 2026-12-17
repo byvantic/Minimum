@@ -22,6 +22,8 @@ export type NativeEvent =
 
 export type Command =
   | { cmd: 'hello' }
+  | { cmd: 'drag' }
+  | { cmd: 'zoom' }
   | { cmd: 'load' }
   | { cmd: 'unload' }
   | { cmd: 'stop' }

@@ -86,10 +86,11 @@ function SidebarImpl({ m }: { m: Minimum }) {
   }, [deleteAll])
 
   return (
-    // 28px titlebar strip (traffic lights), then the shared 52px chrome row. Centreline y=54, same as the main header.
-    <aside aria-label="Conversations" className="flex h-full w-[256px] shrink-0 flex-col border-r border-line bg-panel pt-7">
+    // One 52px chrome row shared with the main header (centreline y=26). The window's traffic lights
+    // sit at its left (x 20–72, placed natively), so the lockup starts after them.
+    <aside aria-label="Conversations" className="flex h-full w-[256px] shrink-0 flex-col border-r border-line bg-panel">
       <WarmTooltipGroup>
-        <div className="flex h-[52px] shrink-0 items-center justify-between pl-5 pr-3">
+        <div data-drag="" className="flex h-[52px] shrink-0 items-center justify-between pl-[92px] pr-3">
           <img src={lockup} alt="minimum" draggable={false} className="h-5 w-auto -translate-y-px select-none" />
           <WarmTooltip content="New conversation" shortcut="⌘N" side="bottom" surfaceColor={INK} inkColor="#F1F1F3" size="sm">
             <button onClick={newChat} aria-label="New conversation"

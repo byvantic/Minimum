@@ -45,12 +45,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         controller.webView.frame = container.bounds
         controller.webView.autoresizingMask = [.width, .height]
         container.addSubview(controller.webView)
-        // The interface draws its own title strip; this transparent view makes it drag the window.
-        // It is exactly the 28 pt titlebar band: controls in the web content start below it.
-        let strip = DragStrip(frame: NSRect(x: 0, y: frame.height - 28, width: frame.width, height: 28))
-        strip.autoresizingMask = [.width, .minYMargin]
-        container.addSubview(strip)
+        // The interface draws one 52 pt chrome row across the top. Its empty parts move the window
+        // (the page asks for that over the bridge), and the traffic lights sit centred in it.
         window.contentView = container
+        placeTrafficLights()
         window.makeFirstResponder(controller.webView)   // keys work before the first click
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -156,11 +154,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 }
 
-/// Transparent strip along the top of the window that moves it, like a native title bar.
-final class DragStrip: NSView {
-    override var mouseDownCanMoveWindow: Bool { true }
-    override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2 { window?.performZoom(nil); return }
-        window?.performDrag(with: event)
+// MARK: - Traffic lights
+
+/// Height of the interface's chrome row; the window buttons are centred in it.
+let chromeRowHeight: CGFloat = 52
+
+extension AppDelegate {
+    /// AppKit centres the buttons in a 28 pt title bar and puts them back on resize and full screen,
+    /// so this runs again from those delegate callbacks.
+    func placeTrafficLights() {
+        guard let close = window.standardWindowButton(.closeButton),
+              let mini = window.standardWindowButton(.miniaturizeButton),
+              let zoom = window.standardWindowButton(.zoomButton),
+              let bar = close.superview?.superview else { return }
+        if window.styleMask.contains(.fullScreen) { return }
+        // The title bar keeps its own 28 pt height: grown taller it would take the clicks meant for
+        // the page's controls. The buttons hang a little below it instead, centred on the 52 pt row.
+        let y = bar.frame.height - chromeRowHeight / 2 - close.frame.height / 2
+        for (i, b) in [close, mini, zoom].enumerated() {
+            b.setFrameOrigin(NSPoint(x: 20 + CGFloat(i) * 20, y: y))
+        }
     }
+
+    func windowDidResize(_ notification: Notification) { placeTrafficLights() }
+    func windowDidExitFullScreen(_ notification: Notification) { placeTrafficLights() }
 }

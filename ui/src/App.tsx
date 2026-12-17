@@ -7,6 +7,7 @@ import { Sidebar } from '@/app/Sidebar'
 import { MessageView } from '@/app/MessageView'
 import { Composer } from '@/app/Composer'
 import { EmptyState } from '@/app/EmptyState'
+import { send } from '@/lib/bridge'
 
 const focusPrompt = () => document.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true })
 
@@ -72,13 +73,27 @@ export default function App() {
 
   const onPick = useCallback((p: string) => { ask(p) }, [ask])
 
+  // The top chrome row stands in for a title bar: pressing an empty part of it moves the window,
+  // a double click zooms it. Controls inside it keep their clicks.
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (e.button !== 0) return
+      const t = e.target as Element | null
+      if (!t?.closest('[data-drag]') || t.closest('button, a, input, textarea, select, [role="switch"], [role="button"], [data-no-drag]')) return
+      e.preventDefault()
+      send(e.detail === 2 ? { cmd: 'zoom' } : { cmd: 'drag' })
+    }
+    window.addEventListener('mousedown', onDown)
+    return () => window.removeEventListener('mousedown', onDown)
+  }, [])
+
   const empty = m.messages.length === 0
 
   return (
     <div className="flex h-full bg-ink">
       <Sidebar m={m} />
-      <div className="@container/main relative flex min-w-0 flex-1 flex-col pt-7">
-        <header className="relative z-20 flex h-[52px] shrink-0 items-center border-b border-line px-6">
+      <div className="@container/main relative flex min-w-0 flex-1 flex-col">
+        <header data-drag="" className="relative z-20 flex h-[52px] shrink-0 items-center border-b border-line px-6">
           <Header m={m} />
         </header>
 
