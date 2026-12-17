@@ -34,13 +34,21 @@ export const EmptyState = memo(function EmptyState({ llm, recording, transcribin
   return (
     <div className="flex min-h-full flex-col items-center justify-center-safe px-6 pb-6 text-center">
       <Orb state={orb} recording={recording} />
+      <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, ease }}
+        className="mt-6 flex items-center gap-2 text-[12px] font-medium uppercase leading-4 tracking-[0.14em] text-faint">
+        <span>Minimum</span>
+        <span aria-hidden className="size-[3px] rounded-full bg-current opacity-70" />
+        <span>Unrestricted local AI</span>
+      </motion.div>
       <motion.h1 initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.7, ease }}
-        className="mt-6 font-display text-[40px] leading-[44px] tracking-[-0.03em] text-text @max-[620px]/main:text-[32px] @max-[620px]/main:leading-9">
+        className="mt-3 font-display text-[40px] leading-[44px] tracking-[-0.03em] text-text @max-[620px]/main:text-[32px] @max-[620px]/main:leading-9">
         Ask anything. <span className="text-mid">Keep everything.</span>
       </motion.h1>
-      <p className="mt-3 text-[15px] leading-6 text-dim">
-        {ready ? 'Private, on-device, and quick. Nothing leaves this Mac.' : 'Load the model to begin.'}
+      <p className="mt-3 max-w-[520px] text-balance text-[15px] leading-6 text-dim">
+        {ready
+          ? 'A capable mind with no account, no cloud and no filter. Your conversations never leave this Mac.'
+          : 'Runs entirely on this Mac. Load the model to begin.'}
       </p>
       {/* The suggestions are an extra; in a short window they give way to the headline and the prompt. */}
       {ready && (
