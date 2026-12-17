@@ -281,6 +281,10 @@ int32_t mm_generate(const char * const * roles, const char * const * contents, i
     bool think_closed = think_budget <= 0;
 
     auto t1 = clock_type::now();
+    // The first token after the prompt pays a fixed GPU warm-up (~0.4 s). Speed is measured after it,
+    // or a three-word reply would read as 11 tok/s on a model that runs at 55.
+    double first_ms = -1;
+    auto steady_ms = [&] { return first_ms < 0 ? 0.0 : ms_since(t1) - first_ms; };
     std::string pending;
     llama_pos pos = n_prompt;
     const int limit = max_tokens > 0 ? max_tokens : n_ctx;
@@ -301,7 +305,7 @@ int32_t mm_generate(const char * const * roles, const char * const * contents, i
             pending.append(piece, (size_t)n);
             size_t ok = complete_utf8_prefix(pending);
             if (ok > 0 && on_piece) {
-                on_piece(pending.data(), (int32_t)ok, stats.generated_tokens, ms_since(t1), user);
+                on_piece(pending.data(), (int32_t)ok, stats.generated_tokens, steady_ms(), user);
                 pending.erase(0, ok);
             }
         }
@@ -312,6 +316,7 @@ int32_t mm_generate(const char * const * roles, const char * const * contents, i
         llama_batch_ext_set_output_logits(batch, idx, true);
         ++pos;
         if (llama_process(g_ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) { stats.stop_reason = -1; rc = -5; break; }
+        if (first_ms < 0) first_ms = ms_since(t1);
 
         // ---- thinking budget ----
         if (!think_closed) {
@@ -337,14 +342,15 @@ int32_t mm_generate(const char * const * roles, const char * const * contents, i
                     if (llama_process(g_ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) { stats.stop_reason = -1; rc = -5; break; }
                     // Flush anything half-emitted, then show the close so the UI ends the thinking state.
                     pending.append(close);
-                    if (on_piece) { on_piece(pending.data(), (int32_t)pending.size(), stats.generated_tokens, ms_since(t1), user); }
+                    if (on_piece) { on_piece(pending.data(), (int32_t)pending.size(), stats.generated_tokens, steady_ms(), user); }
                     pending.clear();
                 }
             }
         }
     }
-    if (!pending.empty() && on_piece) on_piece(pending.data(), (int32_t)pending.size(), stats.generated_tokens, ms_since(t1), user);
+    if (!pending.empty() && on_piece) on_piece(pending.data(), (int32_t)pending.size(), stats.generated_tokens, steady_ms(), user);
     stats.generate_ms = ms_since(t1);
+    stats.first_token_ms = first_ms < 0 ? 0 : first_ms;
 
     llama_batch_ext_free(batch);
     llama_sampler_free(smpl);

@@ -19,8 +19,8 @@ const fmtInt = (v: number) => Math.round(v).toString()
 
 /** Model identity and its load state. */
 const Identity = memo(function Identity({
-  llm, name, quant, bytes, context, loadSeconds,
-}: { llm: LlmState; name: string; quant: string; bytes: number; context: number; loadSeconds: number | null }) {
+  llm, name, quant, context,
+}: { llm: LlmState; name: string; quant: string; context: number }) {
   const busy = llm === 'loading' || llm === 'unloading'
 
   // A new chip for each load or unload, so the chip that finishes is the one that was running
@@ -32,23 +32,25 @@ const Identity = memo(function Identity({
     if (busy) setRun((r) => r + 1)
   }
 
-  const size = `${quant} · ${(bytes / 1e9).toFixed(1)} GB`
   const chip: { status: CallChipStatus; name: string; arg: string } =
-    llm === 'loading' ? { status: 'running', name: 'Loading', arg: size }
-    : llm === 'unloading' ? { status: 'running', name: 'Unloading', arg: 'freeing memory' }
-    : llm === 'loaded' ? { status: 'done', name: 'Ready', arg: loadSeconds != null ? `loaded in ${loadSeconds.toFixed(1)}s` : 'in memory' }
-    : { status: 'idle', name: 'Not loaded', arg: size }
+    llm === 'loading' ? { status: 'running', name: 'Loading', arg: '' }
+    : llm === 'unloading' ? { status: 'running', name: 'Unloading', arg: '' }
+    : llm === 'loaded' ? { status: 'done', name: 'Ready', arg: '' }
+    : { status: 'idle', name: 'Not loaded', arg: '' }
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col justify-center gap-1">
-      <div title={name} className="truncate font-display text-[15px] leading-5 text-text">{name}</div>
-      <div className="flex min-w-0 items-center gap-2">
-        <CallChip key={run} status={chip.status} name={chip.name} argument={chip.arg} className="shrink-0"
-          expectedMs={llm === 'loading' ? 1800 : 600} size={24} radius={12}
-          color={INK} surfaceColor={SURFACE} progressColor={INK} progressOpacity={0.08}
-          doneColor={INK} errorColor={INK} showTimer={busy} icon="file" />
-        <span className="min-w-0 truncate text-[12px] leading-4 text-faint">{(context / 1024).toFixed(0)}K context</span>
-      </div>
+    // One line: name, quant and context as text, then the load state.
+    <div className="flex min-w-0 flex-1 items-center gap-3">
+      <span title={name} className="shrink-0 font-display text-[15px] leading-5 text-text">{name}</span>
+      <span className="flex min-w-0 items-center gap-2 text-[13px] leading-5 text-faint">
+        <span className="shrink-0">{quant}</span>
+        <span aria-hidden className="size-[3px] shrink-0 rounded-full bg-current opacity-60" />
+        <span className="truncate">{(context / 1024).toFixed(0)}K context</span>
+      </span>
+      <CallChip key={run} status={chip.status} name={chip.name} argument={chip.arg} className="shrink-0"
+        expectedMs={llm === 'loading' ? 1800 : 600} size={24} radius={12}
+        color={INK} surfaceColor={SURFACE} progressColor={INK} progressOpacity={0.08}
+        doneColor={INK} errorColor={INK} showTimer={busy} icon="file" />
     </div>
   )
 })
@@ -73,7 +75,7 @@ const TpsRibbon = memo(function TpsRibbon({
   return (
     <ActivityRibbon variant="inline" data={data} fit rounded label="Tokens per second" unit="tok/s" color={INK}
       width={150} height={28} strokeWidth={1.5} formatValue={fmtInt}
-      plotClassName="hidden" />
+      plotClassName="hidden" className="[&>span:first-child]:!w-auto" />
   )
 })
 
@@ -136,8 +138,7 @@ function HeaderImpl({ m }: { m: Minimum }) {
   return (
     <WarmTooltipGroup>
       <div className="flex h-full w-full min-w-0 items-center gap-6">
-        <Identity llm={m.llm} name={m.model.name} quant={m.model.quant} bytes={m.model.bytes}
-          context={m.model.context} loadSeconds={m.loadSeconds} />
+        <Identity llm={m.llm} name={m.model.name} quant={m.model.quant} context={m.model.context} />
         <div className="flex shrink-0 items-center gap-6">
           <TpsRibbon history={m.tpsHistory} lastTps={m.lastTps} generating={m.generating} />
           <ContextSlot prompt={m.lastRun.prompt} reply={m.lastRun.reply} limit={m.model.context} />
@@ -150,6 +151,6 @@ function HeaderImpl({ m }: { m: Minimum }) {
 
 // The app re-renders on every streamed token; the header only needs the few things it shows.
 export const Header = memo(HeaderImpl, ({ m: a }, { m: b }) =>
-  a.llm === b.llm && a.model === b.model && a.loadSeconds === b.loadSeconds
+  a.llm === b.llm && a.model === b.model
   && a.lastRun === b.lastRun && a.lastTps === b.lastTps && a.generating === b.generating
   && a.tpsHistory === b.tpsHistory && a.load === b.load && a.unload === b.unload)

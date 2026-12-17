@@ -221,9 +221,11 @@ const CallChip: React.FC<CallChipProps> = ({
       <span className="relative font-medium" aria-hidden="true">
         {name}
       </span>
-      <span className="relative truncate opacity-75" aria-hidden="true">
-        {argument}
-      </span>
+      {argument ? (
+        <span className="relative truncate opacity-75" aria-hidden="true">
+          {argument}
+        </span>
+      ) : null}
       <span
         hidden={!showTimer}
         ref={timerRef}

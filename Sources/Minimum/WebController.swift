@@ -234,7 +234,7 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             let (text, n, ms) = buffer.drain()
             guard !text.isEmpty else { return }
             self.emit("delta", ["id": id, "text": text, "tokens": n,
-                                "tps": ms > 150 ? Double(n) / (ms / 1000) : 0])
+                                "tps": ms > 150 ? Double(max(0, n - 2)) / (ms / 1000) : 0])
         }
         timer.resume()
 

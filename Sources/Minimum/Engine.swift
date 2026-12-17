@@ -153,9 +153,14 @@ final class Engine {
 
     struct Stats {
         var promptTokens: Int, generatedTokens: Int
-        var promptMs: Double, generateMs: Double
+        var promptMs: Double, generateMs: Double, firstTokenMs: Double = 0
         var stopReason: Int
-        var tokensPerSecond: Double { generateMs > 0 ? Double(generatedTokens) / (generateMs / 1000) : 0 }
+        /// Steady decode speed: the first token's warm-up is left out, as llama.cpp's own timings do.
+        var tokensPerSecond: Double {
+            let steady = generateMs - firstTokenMs
+            if generatedTokens > 1 && steady > 0 { return Double(generatedTokens - 1) / (steady / 1000) }
+            return generateMs > 0 ? Double(generatedTokens) / (generateMs / 1000) : 0
+        }
     }
 
     private final class Sink {
@@ -211,6 +216,7 @@ final class Engine {
                 }
                 completion(.success(Stats(promptTokens: Int(stats.prompt_tokens), generatedTokens: Int(stats.generated_tokens),
                                           promptMs: stats.prompt_ms, generateMs: stats.generate_ms,
+                                          firstTokenMs: stats.first_token_ms,
                                           stopReason: Int(stats.stop_reason))))
             }
         }

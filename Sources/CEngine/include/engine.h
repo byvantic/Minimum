@@ -13,11 +13,13 @@ typedef struct {
     int32_t generated_tokens;
     double  prompt_ms;      // prefill time
     double  generate_ms;    // decode time
+    double  first_token_ms; // part of generate_ms spent on the first token (GPU warm-up after the prompt)
     int32_t stop_reason;    // 0 = end of turn, 1 = stopped by user, 2 = token limit, 3 = context full, -1 = error
 } mm_stats;
 
 // Called for every decoded piece of text. Only complete UTF-8 characters are emitted.
 // n_generated and decode_ms come from the engine's own clock, so live speed matches the final figure.
+// decode_ms is steady-state time: it starts after the first token, whose warm-up would skew short replies.
 typedef void (*mm_piece_cb)(const char * piece, int32_t length, int32_t n_generated, double decode_ms, void * user);
 
 // ---- language model ----
