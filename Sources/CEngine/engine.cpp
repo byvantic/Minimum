@@ -3,7 +3,9 @@
 #include "llama.h"
 #include "whisper.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -21,6 +23,11 @@ std::atomic<bool>   g_stop{false};
 std::atomic<bool>   g_closing{false};     // set once on quit: no new work starts, running work aborts
 std::atomic<bool>   g_loaded{false};      // mirrors g_model so status reads never wait on a reply
 std::atomic<int32_t> g_n_ctx{0};
+std::atomic<bool>   g_thinks{true};       // whether the loaded model's chat template uses <think> blocks
+
+std::mutex          g_special_mutex;  // guards g_special; separate from g_llm_mutex, which a whole reply holds
+// The texts the tokenizer turns into special tokens, grouped by first byte, longest first.
+std::vector<std::string> g_special[256];
 
 std::mutex          g_stt_mutex;
 whisper_context *   g_whisper = nullptr;
@@ -96,6 +103,51 @@ std::string clean_transcript(const std::string & in) {
     return text;
 }
 
+// llama_chat_apply_template only knows a fixed list of chat formats. A model whose template is missing or
+// not on that list cannot be talked to, so it is refused at load instead of failing on the first question.
+bool template_renders(const llama_model * model) {
+    const char * tmpl = llama_model_chat_template(model, nullptr);
+    if (!tmpl) return false;
+    const llama_chat_message probe[2] = { { "system", "a" }, { "user", "b" } };
+    char buf[1024];
+    return llama_chat_apply_template(tmpl, probe, 2, true, buf, (int32_t)sizeof(buf)) >= 0;
+}
+
+bool template_thinks(const llama_model * model) {
+    const char * tmpl = llama_model_chat_template(model, nullptr);
+    return tmpl && strstr(tmpl, "<think>") != nullptr;
+}
+
+// Remembers which texts mm_generate's tokenizer reads as special tokens (the same set llama.cpp matches
+// with parse_special: control, user-defined and unknown tokens). Words and single characters can't be
+// told apart from ordinary text, so only multi-character markup is kept.
+void remember_special(const llama_vocab * vocab) {
+    std::vector<std::string> found[256];
+    const llama_token n = (llama_token)llama_vocab_n_tokens(vocab);
+    for (llama_token id = 0; id < n; ++id) {
+        const int attr = (int)llama_vocab_get_attr(vocab, id);
+        if (!(attr & (LLAMA_TOKEN_ATTR_CONTROL | LLAMA_TOKEN_ATTR_USER_DEFINED | LLAMA_TOKEN_ATTR_UNKNOWN))) continue;
+        const char * text = llama_vocab_get_text(vocab, id);
+        if (!text || strlen(text) < 2) continue;
+        bool markup = false;
+        for (const char * c = text; *c; ++c) {
+            if (*c == '\n') { markup = false; break; }
+            if (!isalnum((unsigned char)*c) && (unsigned char)*c < 0x80) markup = true;
+        }
+        if (markup) found[(unsigned char)text[0]].push_back(text);
+    }
+    std::lock_guard<std::mutex> lock(g_special_mutex);
+    for (int b = 0; b < 256; ++b) {
+        std::sort(found[b].begin(), found[b].end(), [](const std::string & a, const std::string & c) { return a.size() > c.size(); });
+        g_special[b] = std::move(found[b]);
+    }
+}
+
+void forget_special() {
+    std::lock_guard<std::mutex> lock(g_special_mutex);
+    for (auto & group : g_special) group.clear();
+}
+
 } // namespace
 
 extern "C" {
@@ -123,9 +175,13 @@ int32_t mm_load(const char * gguf_path, int32_t n_ctx) {
     mp.progress_callback_user_data = nullptr;
     llama_model * model = llama_model_load_from_file(gguf_path, mp);
     if (!model) return g_closing ? -9 : -1;
+    if (!template_renders(model)) { llama_model_free(model); return -3; }
 
     llama_context_params cp = llama_context_default_params();
     cp.n_ctx           = n_ctx > 0 ? n_ctx : 16384;
+    // A model trained on a shorter context is not asked for more than it can read.
+    const int32_t trained = llama_model_n_ctx_train(model);
+    if (trained > 0 && cp.n_ctx > (uint32_t)trained) cp.n_ctx = (uint32_t)trained;
     cp.n_batch         = 1024;
     cp.n_threads       = thread_count();
     cp.n_threads_batch = thread_count();
@@ -135,8 +191,44 @@ int32_t mm_load(const char * gguf_path, int32_t n_ctx) {
     g_model = model;
     g_ctx   = ctx;
     g_n_ctx = (int32_t)llama_n_ctx(ctx);
+    g_thinks = template_thinks(model);
+    remember_special(llama_model_get_vocab(model));
     g_loaded = true;
     return 0;
+}
+
+int32_t mm_inspect(const char * gguf_path, mm_model_info * out) {
+    mm_backend_init();
+    llama_model_params mp = llama_model_default_params();
+    mp.vocab_only = true;                     // the header and vocabulary only: no weights, no memory to speak of
+    llama_model * model = llama_model_load_from_file(gguf_path, mp);
+    if (!model) return -1;
+    int32_t rc = template_renders(model) ? 0 : -3;
+    if (out) { out->thinks = template_thinks(model); out->context_train = llama_model_n_ctx_train(model); }
+    llama_model_free(model);
+    return rc;
+}
+
+bool mm_supports_thinking(void) { return g_thinks.load(); }
+
+char * mm_defang(const char * text) {
+    const std::string in = text ? text : "";
+    std::string out;
+    out.reserve(in.size() + 16);
+    std::lock_guard<std::mutex> lock(g_special_mutex);
+    for (size_t i = 0; i < in.size();) {
+        const std::string * hit = nullptr;
+        for (const std::string & t : g_special[(unsigned char)in[i]]) {
+            if (in.compare(i, t.size(), t) == 0) { hit = &t; break; }
+        }
+        if (!hit) { out += in[i++]; continue; }
+        // A zero-width space after the first character: it reads the same, but it is no longer the token.
+        out += in[i];
+        out += "\xE2\x80\x8B";
+        out.append(*hit, 1, std::string::npos);
+        i += hit->size();
+    }
+    return strdup(out.c_str());
 }
 
 void mm_unload(void) {
@@ -144,6 +236,7 @@ void mm_unload(void) {
     std::lock_guard<std::mutex> lock(g_llm_mutex);
     g_loaded = false;
     g_n_ctx = 0;
+    forget_special();
     if (g_ctx)   { llama_free(g_ctx); g_ctx = nullptr; }
     if (g_model) { llama_model_free(g_model); g_model = nullptr; }
     g_stop = false;
@@ -182,9 +275,14 @@ int32_t mm_generate(const char * const * roles, const char * const * contents, i
     const llama_vocab * vocab = llama_model_get_vocab(g_model);
     const int n_ctx = (int)llama_n_ctx(g_ctx);
     const char * tmpl = llama_model_chat_template(g_model, nullptr);
+    // A model whose template has no <think> block answers directly: every level behaves like Instant,
+    // and nothing is written into the prompt that the model was never trained to read.
+    const bool thinks = g_thinks.load();
+    if (!thinks) think_budget = 0;
 
-    // Room kept free for the reply. A long chat is trimmed to fit instead of dead-ending.
-    const int reserve = std::max(256, std::min(max_tokens > 0 ? (int)max_tokens : 2048, 2048));
+    // Room kept free for the reply, at most a quarter of a small window. A long chat is trimmed to fit
+    // instead of dead-ending.
+    const int reserve = std::max(256, std::min({ max_tokens > 0 ? (int)max_tokens : 2048, 2048, n_ctx / 4 }));
 
     // ---- render + tokenize, dropping the oldest turns until the prompt and the reply fit ----
     std::vector<int> keep((size_t)n_messages);
@@ -214,14 +312,19 @@ int32_t mm_generate(const char * const * roles, const char * const * contents, i
 
         // Instant: pre-close the think block, the same way Qwen's own enable_thinking=false does.
         const size_t tail_from = prompt.size() > 32 ? prompt.size() - 32 : 0;
-        template_opens_think = prompt.find("<think>", tail_from) != std::string::npos;
-        if (think_budget <= 0) prompt += template_opens_think ? "\n</think>\n\n" : "<think>\n\n</think>\n\n";
-        else if (!g_think_prefix.empty()) prompt += (template_opens_think ? "\n" : "<think>\n") + g_think_prefix;
+        template_opens_think = thinks && prompt.find("<think>", tail_from) != std::string::npos;
+        if (thinks) {
+            if (think_budget <= 0) prompt += template_opens_think ? "\n</think>\n\n" : "<think>\n\n</think>\n\n";
+            else if (!g_think_prefix.empty()) prompt += (template_opens_think ? "\n" : "<think>\n") + g_think_prefix;
+        }
 
         // Tokenize (the size check below must see the finished prompt, think prefix included).
-        n_prompt = -llama_tokenize(vocab, prompt.c_str(), (int32_t)prompt.size(), nullptr, 0, true, true);
+        // Some templates write the start-of-text token themselves; adding it again would double it.
+        const char * bos = llama_vocab_bos(vocab) >= 0 ? llama_vocab_get_text(vocab, llama_vocab_bos(vocab)) : nullptr;
+        const bool add_special = !(bos && *bos && prompt.compare(0, strlen(bos), bos) == 0);
+        n_prompt = -llama_tokenize(vocab, prompt.c_str(), (int32_t)prompt.size(), nullptr, 0, add_special, true);
         tokens.assign((size_t)std::max(n_prompt, 0), 0);
-        if (llama_tokenize(vocab, prompt.c_str(), (int32_t)prompt.size(), tokens.data(), n_prompt, true, true) < 0) {
+        if (llama_tokenize(vocab, prompt.c_str(), (int32_t)prompt.size(), tokens.data(), n_prompt, add_special, true) < 0) {
             stats.stop_reason = -1; if (out) *out = stats; return -3;
         }
         if (n_prompt + reserve <= n_ctx - 8) break;

@@ -9,6 +9,7 @@ import { Composer } from '@/app/Composer'
 import { EmptyState } from '@/app/EmptyState'
 import { SetupScreen } from '@/app/SetupScreen'
 import { SettingsPanel } from '@/app/SettingsPanel'
+import { quiet } from '@/app/styles'
 import { send } from '@/lib/bridge'
 
 const focusPrompt = () => document.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true })
@@ -144,7 +145,7 @@ export default function App() {
                 <motion.div key={'chat' + m.chatId} ref={setContent}
                   initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}
                   className="mx-auto flex w-full max-w-[720px] flex-col px-6 pt-8 pb-8">
-                  {m.messages.map((msg, i) => <MessageView key={msg.id} msg={msg} instant={i < baseline.n} />)}
+                  {m.messages.map((msg, i) => <MessageView key={msg.id} msg={msg} instant={i < baseline.n} phase={m.phase?.id === msg.id ? m.phase : undefined} />)}
                 </motion.div>
               )}
             </AnimatePresence>
@@ -156,14 +157,21 @@ export default function App() {
         </div>
 
         <div className="mx-auto flex w-full max-w-[720px] shrink-0 flex-col items-center px-6 pt-2 pb-3">
+          {/* A model the person chose that can't run here: say why, and where to switch back. */}
+          {m.modelProblem && (
+            <div role="alert" className="mb-2 flex w-[672px] max-w-full items-center justify-between gap-4 rounded-2xl bg-white/70 py-2.5 pr-3 pl-4 text-[13px] leading-5 text-dim shadow-[0_0_0_1px_rgba(28,28,30,0.07)]">
+              <span className="min-w-0">{m.modelProblem}</span>
+              <button type="button" onClick={openSettings} className={quiet}>Switch back to Minimum 1.0</button>
+            </div>
+          )}
           <Composer m={m} />
           <span aria-hidden={empty} className={`mt-2 h-4 text-[12px] leading-4 text-faint transition-opacity duration-300 ${empty ? 'opacity-0' : ''}`}>
-            Runs entirely on this Mac
+            Answers are worked out on this Mac
           </span>
         </div>
       </div>
 
-      <AnimatePresence>{settingsOpen && <SettingsPanel key="settings" onClose={closeSettings} />}</AnimatePresence>
+      <AnimatePresence>{settingsOpen && <SettingsPanel key="settings" onClose={closeSettings} modelName={m.model.name} modelSwitch={m.modelSwitch} problem={m.modelProblem} />}</AnimatePresence>
 
       <SwipeToast key={m.toast?.n ?? 0} open={toastOpen} onClose={() => setToastOpen(false)}
         title={m.toast?.text} background="#1C1C1E" color="#F1F1F3" fuseColor="rgba(241,241,243,0.5)"

@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { motion } from 'motion/react'
+import { AnimatePresence, motion } from 'motion/react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { Cancel01Icon, Delete02Icon } from '@hugeicons/core-free-icons'
 import HoldButton from '@/components/HoldButton'
 import SquishSwitch from '@/components/SquishSwitch'
-import { onNative, send, type SettingsInfo } from '@/lib/bridge'
+import StatusMark from '@/components/StatusMark'
+import WakeSlider from '@/components/WakeSlider'
+import { onNative, send, type SettingsInfo, type SwitchState } from '@/lib/bridge'
+import { ModelPicker } from './ModelPicker'
+import { quiet } from './styles'
 
 const INK = '#1C1C1E'
 const ease = [0.22, 1, 0.36, 1] as const
@@ -40,23 +44,76 @@ function Row({ label, detail, children }: { label: ReactNode; detail?: ReactNode
   )
 }
 
-const quiet = 'h-8 shrink-0 rounded-[10px] bg-[rgba(28,28,30,0.06)] px-3 text-[13px] font-medium text-dim transition-[color,background-color,transform] duration-150 hover:bg-[rgba(28,28,30,0.1)] hover:text-text active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50'
+const mbps = (b: number) => `${(b / 1e6).toFixed(1)} MB/s`
 
-type Props = { onClose: () => void }
+type Props = {
+  onClose: () => void
+  /** The name Settings shows until the native side has answered. */
+  modelName: string
+  /** A model being switched to, kept by the app so it carries on when this sheet is closed. */
+  modelSwitch: SwitchState | null
+  /** Why the model that is active can't run, if it can't. */
+  problem: string | null
+}
+
+/** Switching the model: the new one downloads while the old one keeps working; Cancel keeps what has arrived. */
+function SwitchProgress({ s, current }: { s: SwitchState; current: string }) {
+  const pct = s.total ? Math.min(100, ((s.done ?? 0) / s.total) * 100) : 0
+  const label =
+    s.phase === 'downloading' ? `Downloading ${s.name} · ${Math.floor(pct)}%`
+    : s.phase === 'verifying' ? 'Checking the download'
+    : s.phase === 'checking' ? `Checking ${s.name}`
+    : `Switching to ${s.name}`
+  return (
+    <div className="px-4 py-3">
+      <div className="flex h-5 items-center justify-between gap-3 text-[13px] leading-5">
+        <span className="flex min-w-0 items-center gap-2 text-text" aria-live="polite">
+          <StatusMark status="running" progress={s.phase === 'downloading' ? pct / 100 : undefined} size={16} strokeWidth={1.75} color={INK} strike={false} />
+          <span className="truncate">{label}</span>
+        </span>
+        <span className="shrink-0 tabular-nums text-faint">{s.phase === 'downloading' && s.speed ? mbps(s.speed) : ''}</span>
+      </div>
+      <div inert role="progressbar" aria-label="Model download" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(pct)} className="mt-3">
+        <WakeSlider value={pct} bars={40} height={20} restHeight={12} gap={3} fillColor={INK} trackColor="rgba(28,28,30,0.09)"
+          glide={0.6} sensitivity={0.6} ariaLabel="Model download" />
+      </div>
+      <div className="mt-2 flex h-5 items-center justify-between text-[12px] leading-5 tabular-nums text-faint">
+        <span>{s.total ? `${gb(Math.min(s.done ?? 0, s.total))} of ${gb(s.total)}` : ''}</span>
+        {(s.phase === 'downloading' || s.phase === 'verifying') && (
+          <button type="button" onClick={() => send({ cmd: 'cancelSwitch' })} className="rounded-md px-1.5 text-faint transition-colors hover:text-text">Cancel</button>
+        )}
+      </div>
+      <p className="mt-1 text-[12px] leading-[18px] text-faint">
+        {current} keeps working until {s.name} is ready. Then {current} is replaced and deleted.
+      </p>
+    </div>
+  )
+}
 
 /** A small sheet over the window: the model on disk, how it starts, updates, and who made it. */
-export function SettingsPanel({ onClose }: Props) {
+export function SettingsPanel({ onClose, modelName, modelSwitch, problem }: Props) {
   const [info, setInfo] = useState<SettingsInfo | null>(null)
   const [checking, setChecking] = useState(false)
+  const [open, setOpen] = useState<'none' | 'find' | 'minimum'>('none')
+  const [refused, setRefused] = useState<string | null>(null)
+  // A switch error from before the sheet opened has already been shown as a message; it is not shown again.
+  const [earlier] = useState(modelSwitch)
   const panel = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const off = onNative((e) => {
       if (e.type === 'settings') { const { type: _t, ...rest } = e; setInfo(rest) }
+      if (e.type === 'modelRefused') setRefused(e.message)
     })
     send({ cmd: 'settings' })
     return off
   }, [])
+
+  const name = info?.modelName ?? modelName
+  const switching = modelSwitch != null && ['downloading', 'verifying', 'checking', 'swapping'].includes(modelSwitch.phase)
+  // The sheet shows the model that was switched to as soon as it is in place.
+  useEffect(() => { if (modelSwitch?.phase === 'done') { setOpen('none'); send({ cmd: 'settings' }) } }, [modelSwitch?.phase])
+  useEffect(() => { if (switching) setOpen('none') }, [switching])
 
   // Esc closes; focus moves into the sheet so the keyboard starts there.
   useEffect(() => {
@@ -89,8 +146,8 @@ export function SettingsPanel({ onClose }: Props) {
         </div>
 
         <Section title="Model">
-          <Row label="Minimum 1.0"
-            detail={info ? (info.modelReady ? `Q4_K_S · ${gb(info.modelBytes)} on this Mac` : 'Not downloaded') : ' '}>
+          <Row label={name || ' '}
+            detail={problem ?? (info ? (info.modelReady ? `${[info.repo, info.quant].filter(Boolean).join(' · ')} · ${gb(info.modelBytes)} on this Mac` : 'Not downloaded') : ' ')}>
             {info?.modelReady && <button type="button" className={quiet} onClick={() => send({ cmd: 'revealModel' })}>Show in Finder</button>}
           </Row>
           <Row label="Load when Minimum opens" detail="Otherwise it loads with your first question.">
@@ -98,8 +155,59 @@ export function SettingsPanel({ onClose }: Props) {
               onChange={(on) => { setInfo((i) => i && { ...i, loadAtLaunch: on }); send({ cmd: 'setLoadAtLaunch', on }) }}
               trackColor="rgba(28,28,30,0.12)" trackOnColor={INK} thumbColor="#ffffff" thumbOnColor="#ffffff" width={40} height={24} />
           </Row>
+
+          {switching && modelSwitch ? <SwitchProgress s={modelSwitch} current={name} /> : (
+            <>
+              <div>
+                <Row label="Use a different model" detail="Paste a Hugging Face link. Minimum keeps one model at a time.">
+                  <button type="button" className={quiet} aria-expanded={open === 'find'} disabled={!info}
+                    onClick={() => { setRefused(null); setOpen((o) => (o === 'find' ? 'none' : 'find')) }}>
+                    {open === 'find' ? 'Close' : 'Choose…'}
+                  </button>
+                </Row>
+                <AnimatePresence initial={false}>
+                  {open === 'find' && (
+                    <motion.div key="find" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}
+                      transition={{ duration: 0.3, ease }} className="overflow-hidden px-4">
+                      <div className="pb-4"><ModelPicker mode="settings" replaces={name} /></div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+              {info?.custom && (
+                <div>
+                  <Row label="Use Minimum 1.0" detail={`Downloads ${gb(info.minimumBytes)} to go back. This replaces ${name}.`}>
+                    <button type="button" className={quiet} aria-expanded={open === 'minimum'}
+                      onClick={() => { setRefused(null); setOpen((o) => (o === 'minimum' ? 'none' : 'minimum')) }}>
+                      {open === 'minimum' ? 'Close' : 'Switch back…'}
+                    </button>
+                  </Row>
+                  <AnimatePresence initial={false}>
+                    {open === 'minimum' && (
+                      <motion.div key="minimum" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}
+                        transition={{ duration: 0.3, ease }} className="overflow-hidden px-4">
+                        <div className="pb-4">
+                          <p className="px-1 pb-2 text-[12px] leading-[18px] text-faint">Minimum downloads Minimum 1.0 first, then deletes {name}.</p>
+                          <HoldButton size="sm" holdTime={1000} radius={12} onHold={() => send({ cmd: 'useMinimum' })}
+                            backgroundColor="rgba(28,28,30,0.045)" fillColor={INK} textColor="#48484C" fillTextColor="#ffffff"
+                            doneLabel="Starting the download" glow={false} className="w-full">
+                            Hold to use Minimum 1.0
+                          </HoldButton>
+                          {refused && <p role="alert" className="mt-2 px-1 text-[13px] leading-5 text-dim">{refused}</p>}
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              )}
+              {modelSwitch?.phase === 'error' && modelSwitch !== earlier && modelSwitch.message && (
+                <p role="alert" className="px-4 py-3 text-[13px] leading-5 text-dim">{modelSwitch.message}</p>
+              )}
+            </>
+          )}
+
           <div className="px-4 py-3">
-            <HoldButton size="sm" holdTime={1500} radius={12} disabled={!info?.modelReady}
+            <HoldButton size="sm" holdTime={1500} radius={12} disabled={!info?.modelReady || switching}
               onHold={() => window.setTimeout(() => { send({ cmd: 'deleteModel' }); onClose() }, 500)}
               backgroundColor="rgba(28,28,30,0.045)" fillColor={INK} textColor="#48484C" fillTextColor="#ffffff"
               icon={<HugeiconsIcon icon={Delete02Icon} size={15} />} doneLabel="Model deleted" glow={false} className="w-full">

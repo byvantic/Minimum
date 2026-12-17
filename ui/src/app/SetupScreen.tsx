@@ -3,7 +3,8 @@ import { AnimatePresence, motion } from 'motion/react'
 import lockup from '@/assets/lockup.svg'
 import StatusMark from '@/components/StatusMark'
 import WakeSlider from '@/components/WakeSlider'
-import { send, type SetupState } from '@/lib/bridge'
+import { onNative, send, type SetupState } from '@/lib/bridge'
+import { ModelPicker } from './ModelPicker'
 
 const ease = [0.22, 1, 0.36, 1] as const
 
@@ -28,11 +29,21 @@ type Props = {
  * over to the app once the files have passed their fingerprint check.
  */
 export function SetupScreen({ setup, onDone }: Props) {
-  const { phase, done, total, speed = 0, eta, message, free } = setup
+  const { phase, done, total, speed = 0, eta, message, free, model = 'Minimum 1.0', custom = false } = setup
   const pct = total > 0 ? Math.min(100, (done / total) * 100) : 0
   const started = done > 0
   const [requested, setRequested] = useState(false)
-  const busy = phase === 'downloading' || phase === 'verifying' || (requested && phase === 'needed')
+  const downloading = phase === 'downloading' || phase === 'verifying'
+  const busy = downloading || (requested && phase === 'needed')
+  // Why a choice couldn't start (not enough space, a download already running...), in the native side's words.
+  const [refusal, setRefusal] = useState<string | null>(null)
+  useEffect(() => onNative((e) => { if (e.type === 'modelRefused') { setRequested(false); setRefusal(e.message) } }), [])
+  useEffect(() => { if (downloading) setRefusal(null) }, [downloading])
+  // "Use your own model": a link to paste, instead of the Minimum 1.0 download.
+  const [choosing, setChoosing] = useState(false)
+  useEffect(() => { if (phase === 'downloading' || phase === 'ready') setChoosing(false) }, [phase])
+  // With the picker open it shows a refusal itself, in place; shown here too it would say the same thing twice.
+  const notice = choosing ? message : (refusal ?? message)
 
   // The command is in flight until the first progress event; a pause or an error ends it.
   useEffect(() => { if (phase !== 'needed' || !requested) return; const t = setTimeout(() => setRequested(false), 4000); return () => clearTimeout(t) }, [phase, requested])
@@ -47,12 +58,12 @@ export function SetupScreen({ setup, onDone }: Props) {
     return () => clearTimeout(t)
   }, [phase, onDone])
 
-  const start = () => { setRequested(true); send({ cmd: 'setupStart' }) }
+  const start = () => { setRefusal(null); setRequested(true); send({ cmd: 'setupStart' }) }
   const pause = () => send({ cmd: 'setupPause' })
 
   const markStatus = phase === 'ready' ? 'done' : phase === 'error' ? 'failed' : phase === 'downloading' || phase === 'verifying' ? 'running' : 'pending'
   const statusText =
-    phase === 'ready' ? 'Minimum 1.0 is ready'
+    phase === 'ready' ? `${model} is ready`
     : phase === 'verifying' ? 'Checking the download'
     : phase === 'downloading' ? `Downloading · ${Math.floor(pct)}%`
     : phase === 'error' ? 'Download stopped'
@@ -63,7 +74,7 @@ export function SetupScreen({ setup, onDone }: Props) {
       {/* Stands in for the title bar: drags the window, and the traffic lights sit in it. */}
       <div data-drag="" className="h-[52px] shrink-0" />
 
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center-safe px-6 pb-[52px] text-center">
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center-safe overflow-y-auto px-6 pb-[52px] text-center">
         <motion.span role="img" aria-label="minimum"
           initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, ease }}
           className="inline-block h-[26px] w-[131px] bg-text"
@@ -77,8 +88,10 @@ export function SetupScreen({ setup, onDone }: Props) {
 
         <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.7, delay: 0.12, ease }}
           className="mt-3 max-w-[460px] text-balance text-[15px] leading-6 text-dim">
-          Minimum runs entirely on this Mac, so it needs the Minimum&nbsp;1.0 model first.
-          It's a one-time download of {gb(total)}. After that, nothing you ask ever leaves this Mac.
+          {custom
+            ? <>You chose {model}, so Minimum needs it first.</>
+            : <>Minimum runs on this Mac, so it needs the Minimum&nbsp;1.0 model first.</>}
+          {' '}It's a one-time download of {gb(total)}. After that, your conversations stay on this Mac.
         </motion.p>
 
         <div className="mt-10 flex w-full max-w-[420px] flex-col items-center">
@@ -115,11 +128,11 @@ export function SetupScreen({ setup, onDone }: Props) {
           </AnimatePresence>
 
           <AnimatePresence mode="wait" initial={false}>
-            {phase === 'error' && message && (
-              <motion.p key="err" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+            {(phase === 'error' || phase === 'needed') && notice && (
+              <motion.p key={notice} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
                 transition={{ duration: 0.25, ease }} role="alert"
                 className="mt-5 max-w-[420px] text-balance text-[13px] leading-5 text-dim">
-                {message}
+                {notice}
               </motion.p>
             )}
           </AnimatePresence>
@@ -129,7 +142,7 @@ export function SetupScreen({ setup, onDone }: Props) {
               initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, delay: 0.18, ease }}
               whileTap={{ scale: 0.97 }}
               className="mt-7 h-11 rounded-full bg-text px-6 text-[14px] font-medium text-panel shadow-[0_8px_24px_-12px_rgba(0,0,0,0.45)] transition-colors hover:bg-[#303032] focus-visible:outline-1 focus-visible:outline-offset-3 focus-visible:outline-text/40">
-              {phase === 'error' ? 'Try again' : started ? 'Resume download' : `Download Minimum 1.0 · ${gb(total)}`}
+              {phase === 'error' ? 'Try again' : started ? 'Resume download' : `Download ${model} · ${gb(total)}`}
             </motion.button>
           )}
 
@@ -138,6 +151,31 @@ export function SetupScreen({ setup, onDone }: Props) {
               {Math.round(free / 1e9)} GB free on this Mac
             </p>
           )}
+
+          {(phase === 'needed' || phase === 'error') && !busy && (
+            <div className="mt-3 flex items-center gap-4 text-[13px] leading-5">
+              <button type="button" onClick={() => { setRefusal(null); setChoosing((c) => !c) }} aria-expanded={choosing}
+                className="rounded-md px-1 text-dim underline decoration-black/20 underline-offset-[3px] transition-colors hover:text-text">
+                {choosing ? 'Close' : custom ? 'Use another model' : 'Use your own model'}
+              </button>
+              {custom && (
+                <button type="button" onClick={() => { setRefusal(null); send({ cmd: 'useMinimum' }) }}
+                  className="rounded-md px-1 text-dim underline decoration-black/20 underline-offset-[3px] transition-colors hover:text-text">
+                  Use Minimum 1.0 instead
+                </button>
+              )}
+            </div>
+          )}
+
+          <AnimatePresence initial={false}>
+            {choosing && !downloading && (
+              <motion.div key="picker" className="w-full overflow-hidden"
+                initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.35, ease }}>
+                <div className="pt-5"><ModelPicker mode="setup" onStart={() => { setRefusal(null); setRequested(true) }} /></div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </div>
     </div>

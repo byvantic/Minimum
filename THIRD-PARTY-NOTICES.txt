@@ -17,6 +17,15 @@ their publishers on first launch, unchanged, and renames them on the user's Mac:
                  https://huggingface.co/ggerganov/whisper.cpp
                  Whisper base.en by OpenAI (https://github.com/openai/whisper). Licence: MIT.
 
+A model the user chooses themselves ("Use your own model") is not part of this repository or the app
+download either. Minimum downloads it from Hugging Face at the user's request, unchanged, and it
+carries the licence its publisher gave it, which is shown on its Hugging Face page. Minimum's own
+licence does not apply to it.
+
+Web access sends searches to DuckDuckGo, or to Bing if DuckDuckGo does not answer, and reads pages
+from the sites the model opens. No code from either search engine is bundled, and Minimum is not
+affiliated with them. Their names belong to their owners.
+
 -----------------------------------------------------------------------------
 llama.cpp  (https://github.com/ggml-org/llama.cpp)
 -----------------------------------------------------------------------------

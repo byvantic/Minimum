@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { onNative, send, type Command, type LlmState, type SetupState, type ThinkingLevel } from '@/lib/bridge'
+import { onNative, send, type Command, type LlmState, type LookupTool, type SetupState, type SwitchState, type ThinkingLevel } from '@/lib/bridge'
 
 export type Stats = { promptTokens: number; tokens: number; tps: number; seconds: number; promptMs: number; stopReason: number }
 export type Message = {
@@ -11,9 +11,14 @@ export type Message = {
   error?: string
   startedAt?: number
   thinkEndedAt?: number
+  /** The reply looked something up on the web; kept so the settled header can say so. */
+  searched?: boolean
 }
+/** What a reply with web access is doing right now: `lookup` is the tool while one runs, null once the model is writing again. */
+export type Phase = { id: string; lookup: LookupTool | null }
 export type Conversation = { id: string; title: string; createdAt: number; updatedAt: number; messages: Message[] }
-export type ModelInfo = { name: string; quant: string; bytes: number; context: number }
+/** The model that is active. `custom` is true for one the person chose; `thinking` is false for a model that has no thinking levels. */
+export type ModelInfo = { name: string; quant: string; bytes: number; context: number; custom: boolean; thinking: boolean }
 /** One point of the live tokens-per-second series: `t` is seconds since the first token, `v` is tok/s. */
 export type TpsPoint = { t: number; v: number }
 
@@ -109,11 +114,16 @@ type RunClock = { t0: number; at: number; tokens: number; samples: number }
 export function useMinimum() {
   const [llm, setLlm] = useState<LlmState>('unloaded')
   const [setup, setSetup] = useState<SetupState | null>(null)
-  const [model, setModel] = useState<ModelInfo>({ name: 'Minimum 1.0', quant: 'Q4_K_S', bytes: 0, context: 16384 })
+  const [model, setModel] = useState<ModelInfo>({ name: 'Minimum 1.0', quant: 'Q4_K_S', bytes: 0, context: 16384, custom: false, thinking: true })
   const [messages, setMessages] = useState<Message[]>([])
   const [liveTps, setLiveTps] = useState(0)
   const [tpsHistory, setTpsHistory] = useState<TpsPoint[]>([])
   const [live, setLive] = useState<{ prompt: number; reply: number }>({ prompt: 0, reply: 0 })
+  const [phase, setPhase] = useState<Phase | null>(null)
+  /** Switching the model in Settings: kept here so it carries on when the sheet is closed. */
+  const [modelSwitch, setModelSwitch] = useState<SwitchState | null>(null)
+  /** Why the model the person chose can't run, until they switch or it loads. */
+  const [modelProblem, setModelProblem] = useState<string | null>(null)
   const [loadSeconds, setLoadSeconds] = useState<number | null>(null)
   const [micStopSignal, setMicStopSignal] = useState(0)
   // The input level is not React state (see useMicLevel); only the two flags below re-render the app.
@@ -192,6 +202,7 @@ export function useMinimum() {
     setTpsHistory([])
     setLiveTps(0)
     setLive({ prompt: 0, reply: 0 })
+    setPhase(null)
   }, [dropPending])
 
   // ---- Persistence: debounced writes, flushed whenever the window could go away --------------
@@ -266,8 +277,23 @@ export function useMinimum() {
           llmRef.current = e.llm
           setLlm(e.llm)
           setSetup(e.setup)
-          setModel({ name: e.model, quant: e.quant, bytes: e.modelBytes, context: e.context })
+          setModel({ name: e.model, quant: e.quant, bytes: e.modelBytes, context: e.context, custom: e.custom, thinking: e.thinking })
           break
+        case 'model':
+          setModel((m) => ({ ...m, name: e.model, quant: e.quant, bytes: e.modelBytes, custom: e.custom, thinking: e.thinking }))
+          setModelProblem(null)
+          break
+        case 'modelProblem':
+          setModelProblem(e.message)
+          break
+        case 'modelSwitch': {
+          const { type: _t, ...rest } = e
+          setModelSwitch(rest)
+          if (e.phase === 'done') notify(`Now using ${e.name}.`)
+          // A switch that fails with Settings closed would otherwise say nothing.
+          if (e.phase === 'error' && e.message) notify(e.message)
+          break
+        }
         case 'setup': {
           const { type: _t, ...rest } = e
           setSetup(rest)
@@ -281,6 +307,9 @@ export function useMinimum() {
           break
         case 'loaded':
           setLoadSeconds(e.seconds)
+          // A model trained on a shorter context is loaded with less than the 16K Minimum asks for.
+          if (e.context > 0) setModel((m) => ({ ...m, context: e.context }))
+          setModelProblem(null)
           break
         case 'delta': {
           // Anything that is not the live reply belongs to a run the user already left.
@@ -305,11 +334,19 @@ export function useMinimum() {
           activeId.current = null
           run.current = null
           setLiveTps(0)
+          setPhase(null)
           setMessages((ms) => ms.map((m) => m.id === e.id
             ? { ...m, streaming: false, stats: { promptTokens: e.promptTokens, tokens: e.tokens, tps: e.tps, seconds: e.seconds, promptMs: e.promptMs, stopReason: e.stopReason } }
             : m))
           break
         }
+        case 'phase':
+          if (e.id !== activeId.current) break
+          setPhase({ id: e.id, lookup: e.phase === 'searching' ? e.tool : null })
+          if (e.phase === 'searching') {
+            setMessages((ms) => ms.some((m) => m.id === e.id && !m.searched) ? ms.map((m) => m.id === e.id ? { ...m, searched: true } : m) : ms)
+          }
+          break
         case 'error':
           // The load behind a queued question failed: that question's reply carries the error.
           if (!e.id && queued.current) {
@@ -317,6 +354,7 @@ export function useMinimum() {
             queued.current = null
             if (id === activeId.current) {
               activeId.current = null
+              setPhase(null)
               setMessages((ms) => ms.map((m) => m.id === id ? { ...m, streaming: false, error: e.message } : m))
             }
           }
@@ -326,6 +364,7 @@ export function useMinimum() {
             activeId.current = null
             run.current = null
             setLiveTps(0)
+            setPhase(null)
             setMessages((ms) => ms.map((m) => m.id === e.id ? { ...m, streaming: false, error: e.message } : m))
           }
           notify(e.message)
@@ -498,7 +537,7 @@ export function useMinimum() {
   const lastTps = settledStats?.tps ?? 0
 
   return {
-    setup, llm, model, messages, generating, liveTps, lastTps, tpsHistory, loadSeconds, usedTokens, lastRun, micStopSignal,
+    setup, llm, model, modelSwitch, modelProblem, messages, generating, phase, liveTps, lastTps, tpsHistory, loadSeconds, usedTokens, lastRun, micStopSignal,
     mic, getMicLevel, transcript, liveTranscript, toast, notify,
     chats, chatId, newChat, openChat, deleteChat, deleteAll,
     load, unload, stop, ask, micStart, micStop, micCancel,

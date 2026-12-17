@@ -21,7 +21,7 @@ const NONE: never[] = []
 
 /** Re-render only for what the composer actually shows, never for streamed tokens or audio levels. */
 const sameInputs = ({ m: a }: { m: Minimum }, { m: b }: { m: Minimum }) => (
-  a.llm === b.llm && a.generating === b.generating &&
+  a.llm === b.llm && a.generating === b.generating && a.model.thinking === b.model.thinking &&
   a.mic.recording === b.mic.recording && a.mic.transcribing === b.mic.transcribing &&
   a.transcript === b.transcript && a.liveTranscript === b.liveTranscript && a.micStopSignal === b.micStopSignal &&
   a.ask === b.ask && a.stop === b.stop && a.notify === b.notify &&
@@ -33,10 +33,12 @@ const sameInputs = ({ m: a }: { m: Minimum }, { m: b }: { m: Minimum }) => (
 /** The React Bits PromptBar, with a VoicePill driven by the native microphone and whisper. */
 function ComposerView({ m }: { m: Minimum }) {
   const { llm, generating, mic, transcript, liveTranscript, micStopSignal, getMicLevel, ask, stop, notify, newChat, unload, micStart, micStop, micCancel } = m
+  // A model that doesn't think answers every level the same way, so the level picker is not shown for it.
+  const thinks = m.model.thinking
   const effort = useRef('Balanced')
   const [dictating, setDictating] = useState(false)
   const [cancelTick, setCancelTick] = useState(0)
-  // Internet access, on unless switched off; remembered between launches and sent with every message.
+  // Web access, on unless switched off; remembered between launches and sent with every message.
   const [web, setWeb] = useState(() => localStorage.getItem('minimum.web') !== 'off')
   const webRef = useRef(web)
   webRef.current = web
@@ -101,8 +103,8 @@ function ComposerView({ m }: { m: Minimum }) {
           else micStop()
         }}
       />
-      <WarmTooltip content={web ? 'Internet access on' : 'Internet access off'} side="top" surfaceColor={INK} inkColor="#F1F1F3" size="sm">
-        <button type="button" onClick={toggleWeb} role="switch" aria-checked={web} aria-label="Internet access"
+      <WarmTooltip content={web ? 'Web access on' : 'Web access off'} side="top" surfaceColor={INK} inkColor="#F1F1F3" size="sm">
+        <button type="button" onClick={toggleWeb} role="switch" aria-checked={web} aria-label="Web access"
           className="relative grid size-9 place-items-center rounded-[10px] bg-[rgba(28,28,30,0.06)] text-[#48484C] shadow-[inset_0_0_0_1px_rgba(72,72,76,0.08),0_1px_2px_rgb(0_0_0/8%),0_6px_16px_-6px_rgb(0_0_0/16%)] transition-[background-color,transform] duration-200 hover:bg-[rgba(28,28,30,0.1)] active:scale-95">
           <HugeiconsIcon icon={Globe02Icon} size={17} strokeWidth={1.7} />
           {/* Off: a slash drawn across the globe, with a hairline of the button's grey cutting it out. */}
@@ -124,7 +126,7 @@ function ComposerView({ m }: { m: Minimum }) {
       background="#ffffff" color={INK} menuBackground="#ffffff" sparkColor={MID_GRAY} sparkBoost={0}
       placeholder={placeholder}
       models={NONE}
-      efforts={EFFORTS} defaultEffort="Balanced"
+      efforts={EFFORTS} defaultEffort="Balanced" hideEffort={!thinks}
       onEffortChange={onEffortChange}
       sources={NONE}
       commands={COMMANDS}

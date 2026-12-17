@@ -8,7 +8,7 @@ import { onNative, send } from '@/lib/bridge'
 import LatticeLoader from '@/components/LatticeLoader'
 import ThoughtLine from '@/components/ThoughtLine'
 import StatusMark from '@/components/StatusMark'
-import { splitThinking, type Message } from './useMinimum'
+import { splitThinking, type Message, type Phase } from './useMinimum'
 
 const ease = [0.22, 1, 0.36, 1] as const
 const INK = '#1C1C1E'
@@ -192,9 +192,9 @@ const STOP_NOTE: Record<number, string> = {
   [-1]: 'interrupted',
 }
 
-/** `instant` skips the entrance, used when a saved conversation is opened. */
-export const MessageView = memo(function MessageView({ msg, instant = false }: { msg: Message; instant?: boolean }) {
-  return msg.role === 'user' ? <UserView msg={msg} instant={instant} /> : <AssistantView msg={msg} instant={instant} />
+/** `instant` skips the entrance, used when a saved conversation is opened. `phase` is only passed to the reply being written. */
+export const MessageView = memo(function MessageView({ msg, instant = false, phase }: { msg: Message; instant?: boolean; phase?: Phase }) {
+  return msg.role === 'user' ? <UserView msg={msg} instant={instant} /> : <AssistantView msg={msg} instant={instant} phase={phase} />
 })
 
 function UserView({ msg, instant }: { msg: Message; instant: boolean }) {
@@ -214,7 +214,13 @@ function UserView({ msg, instant }: { msg: Message; instant: boolean }) {
   )
 }
 
-const AssistantView = memo(function AssistantView({ msg, instant }: { msg: Message; instant: boolean }) {
+/** The live status words: reading, thinking, or a lookup in progress. */
+function statusLabel(waiting: boolean, phase?: Phase): string {
+  if (phase?.lookup) return phase.lookup === 'fetch_page' ? 'Reading a page' : 'Searching the web'
+  return waiting && !phase ? 'Reading the conversation' : 'Thinking'
+}
+
+const AssistantView = memo(function AssistantView({ msg, instant, phase }: { msg: Message; instant: boolean; phase?: Phase }) {
   const { thinking, answer, thinkingOpen: openRaw } = useMemo(() => splitThinking(msg.content), [msg.content])
   const [copied, setCopied] = useState(false)
   const copyTimer = useRef<number | undefined>(undefined)
@@ -223,12 +229,17 @@ const AssistantView = memo(function AssistantView({ msg, instant }: { msg: Messa
   const streaming = !!msg.streaming
   const waiting = streaming && !msg.content
   // A reply that ended inside the reasoning block (stopped, error, unload) is settled, never "Thinking".
-  const live = streaming && (waiting || openRaw)
+  // A lookup shows the status even when the model wrote a line before it, or does not think at all (Instant).
+  const live = streaming && (waiting || openRaw || !!phase?.lookup)
   const spent = msg.thinkEndedAt && msg.startedAt
     ? (msg.thinkEndedAt - msg.startedAt) / 1000
     : openRaw && msg.stats ? msg.stats.seconds : undefined
   const status = msg.error ? 'failed' : msg.stats?.stopReason === 1 ? 'cancelled' : msg.stats ? 'done' : 'running'
   const note = msg.stats ? STOP_NOTE[msg.stats.stopReason] : undefined
+  // The settled header: "Thought for 12s", or with lookups "Searched the web · Thought for 12s".
+  const doneLabel = openRaw ? (spent != null ? 'Stopped thinking after' : 'Stopped thinking')
+    : msg.searched ? (spent != null ? 'Searched the web · Thought for' : 'Searched the web')
+    : undefined
 
   const onCopy = async () => {
     if (!(await copyText(answer))) return
@@ -240,17 +251,17 @@ const AssistantView = memo(function AssistantView({ msg, instant }: { msg: Messa
   return (
     <motion.div className="group relative mt-5 first:mt-0"
       initial={instant ? false : { opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, ease }}>
-      {(live || thinking !== null) && (
+      {(live || thinking !== null || msg.searched) && (
         <div className={answer ? 'mb-2' : undefined}>
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={live ? 'live' : 'done'}
               initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
               {live ? (
-                <LatticeLoader label={waiting ? 'Reading the conversation' : 'Thinking'} status="working" pattern="ripple"
+                <LatticeLoader label={statusLabel(waiting, phase)} status="working" pattern="ripple"
                   grid={3} shape="round" color={INK} cellSize={4} gap={2} fontSize={13.5} glow={false} showTimer />
               ) : (
                 <ThoughtLine working={false} elapsed={spent} showTimer={spent != null}
-                  doneLabel={openRaw ? (spent != null ? 'Stopped thinking after' : 'Stopped thinking') : undefined}
+                  doneLabel={doneLabel}
                   glyph="dot" color="#48484C" glyphColor={INK} fontSize={13.5} collapsible={false} />
               )}
             </motion.div>

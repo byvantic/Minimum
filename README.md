@@ -12,7 +12,7 @@
 <h3 align="center">Unrestricted local AI for your Mac.</h3>
 
 <p align="center">
-  No account, no cloud, no filter. Everything you ask stays on your Mac.
+  No account, no cloud, no filter. Your conversations stay on your Mac.
 </p>
 
 <p align="center">
@@ -77,13 +77,13 @@ that once.
   <tr>
     <td width="50%" valign="top">
       <h3>Private by design</h3>
-      Every answer is worked out on your Mac. No account, no sign-in, no analytics, and no server
-      ever sees what you type.
+      Every answer is worked out on your Mac. No account, no sign-in, no analytics, and your
+      conversations are never uploaded.
     </td>
     <td width="50%" valign="top">
       <h3>Works offline</h3>
-      Once the model is downloaded, Minimum needs no internet at all. Use it on a plane, in the bush,
-      or with Wi-Fi switched off.
+      Once the model is downloaded, Minimum needs no internet to answer. Use it on a plane, in the bush,
+      or with Wi-Fi switched off. Going online is your call.
     </td>
   </tr>
   <tr>
@@ -108,6 +108,17 @@ that once.
       Choose how much reasoning goes into each answer, from an instant reply to a careful, thorough one.
     </td>
   </tr>
+  <tr>
+    <td valign="top">
+      <h3>Searches the web</h3>
+      Switch on the globe and Minimum can search, open pages and follow links for anything recent. You
+      see it working, and it's set up to name the sites it used.
+    </td>
+    <td valign="top">
+      <h3>Bring your own model</h3>
+      Paste a Hugging Face link and Minimum runs that model instead. One model at a time, GGUF files only.
+    </td>
+  </tr>
 </table>
 
 <p align="center">
@@ -123,6 +134,29 @@ Pick a level next to the send button. You can change it for every message.
 | **Instant** | Answers straight away, without thinking first. | Quick facts, rewording, short replies |
 | **Balanced** | Thinks for a moment, usually a second or two, then answers. *The default.* | Almost everything |
 | **Ultra** | Thinks for as long as the question needs. | Maths, code, tricky reasoning |
+
+Some models you might choose yourself don't think before they answer. For those, the levels are hidden
+and every answer comes straight away.
+
+### Web access
+
+The globe beside the message box lets Minimum use the web. It's on by default, Minimum remembers your
+choice, and it needs no account or key.
+
+With it on, the model decides when to go online: news, scores, weather, prices, new releases, or
+anything you ask it to check. It can search, open a page, follow a link and search again, up to 12
+lookups for one answer. While it works, the status reads **Searching the web** or **Reading a page**,
+then goes back to **Thinking**. When it's done, the header reads *Searched the web · Thought for 12.3s*,
+and Minimum asks the model to finish with a Sources line naming the sites it used.
+
+- **Paste a link** in your question and Minimum opens it first (up to two), so the model has read
+  the page before it answers. This only happens with the globe on.
+- **Stop** (<kbd>Esc</kbd> or <kbd>⌘</kbd> <kbd>.</kbd>) ends a search or page download as well.
+- **Switch the globe off** and nothing is searched or opened. Minimum answers from what the model
+  knows.
+- Small models don't always go online when they should. If you want it checked, say so, or paste the link.
+
+What goes out when the globe is on is listed under [Privacy](#privacy).
 
 ### Keyboard
 
@@ -150,14 +184,86 @@ off, even after a restart, and every file is checked against its fingerprint bef
 You don't need to load the model before asking. Type a question and press send: Minimum loads the
 model and answers.
 
+Rather run a different model? Choose **Use your own model** under the download button. See
+[Use your own model](#use-your-own-model).
+
+## Use your own model
+
+Minimum 1.0 is the default, but Minimum can run another model if you'd like. It takes any model in the
+**GGUF** format from [Hugging Face](https://huggingface.co).
+
+- **At first launch**, choose **Use your own model** under the download button.
+- **Any time after that**, open Settings and choose **Use a different model**.
+
+Either way:
+
+1. **Paste a link** and press **Find model**. A model's page (`huggingface.co/owner/model`), a link to one
+   file (a `/blob/` or `/resolve/` link) or just `owner/model` all work. To pick a file by its
+   rounding, add it on the end: `owner/model:Q4_K_M`.
+2. **Choose a file.** Minimum lists the `.gguf` files with their sizes and, where it can, suggests a
+   4-bit one that fits your Mac comfortably.
+3. **Start it.** At first launch, press **Download**. In Settings, hold the button for a second to
+   confirm, because it replaces the model you have.
+
+**One model at a time.** Minimum never loads two models, and keeps only one once a switch is done. In
+Settings, the new model downloads beside the current one, which keeps working meanwhile. Once the download is complete, checked and found to run,
+Minimum swaps them, deletes the old one and loads the new one. A reply that's being written finishes
+first, and **Cancel** keeps what has downloaded so far. Your conversations are kept. To go back, choose
+**Use Minimum 1.0** in Settings, which downloads it again (2.63 GB). Dictation carries on with Minimum
+Voice, which is downloaded alongside your model at first launch.
+
+### Will it fit?
+
+A model lives in your Mac's memory while it runs, so its file size is a good guide to what it needs.
+Minimum warns you about a file that takes up more than 60% of your Mac's memory and won't download one
+that takes more than 85%.
+
+| Mac memory | Warns above | Won't download above |
+| --- | --- | --- |
+| 8 GB | about 5 GB | about 7 GB |
+| 16 GB | about 10 GB | about 15 GB |
+| 24 GB | about 15 GB | about 22 GB |
+| 32 GB | about 21 GB | about 29 GB |
+| 64 GB | about 41 GB | about 58 GB |
+
+Even a file that's allowed leaves less room for your other apps, so smaller is faster and safer. You
+also need free disk space for the file plus about half a gigabyte spare. While you switch in Settings,
+the old and new models are both on disk until the swap.
+
+### What Minimum checks
+
+- **Public models only.** Minimum doesn't sign in to Hugging Face, so a gated or private model is turned
+  away with a plain message. Look for a copy that isn't gated.
+- **One file.** A model split into several parts isn't supported yet, and image add-on files (mmproj)
+  are left out of the list.
+- **The right file.** The download is pinned to the version you picked and checked against its SHA-256
+  fingerprint from Hugging Face. It can be paused and picked up again, like Minimum 1.0.
+- **That it runs.** Before anything is replaced, Minimum checks that its engine can read the model and
+  that the model has a chat format it understands. If not, the download is deleted, you're told *This
+  model isn't supported yet*, and the model you had is unchanged.
+- **That it keeps running.** If a model later fails to load (not enough free memory, say), a notice
+  offers to switch back to Minimum 1.0.
+
+Models that think before they answer get the [thinking levels](#thinking-levels). Models that don't think
+answer straight away, and the levels are hidden. How well a model uses [web access](#web-access) depends
+on the model.
+
+**Licence.** A model you choose carries its own licence, set by whoever published it. Minimum doesn't
+change it, and it isn't covered by Minimum's MIT licence. Read it on the model's Hugging Face page
+before you use it.
+
 ## Settings
 
 Open Settings with the gear at the bottom left, or press <kbd>⌘</kbd> <kbd>,</kbd>.
 
+- **The model**: which model you're using and how much space it takes, with **Show in Finder**.
 - **Load when Minimum opens**: have the model ready the moment the app starts, or leave it off and
   it loads with your first question.
-- **Delete the model** to free 2.69 GB without removing the app. Your conversations are kept, and
-  Minimum offers to download the model again next time.
+- **Use a different model**: paste a Hugging Face link and hold to switch (see
+  [Use your own model](#use-your-own-model)). While you're running your own model, **Use Minimum 1.0**
+  switches back.
+- **Delete the model** to free its space (2.69 GB for Minimum 1.0) without removing the app. Your
+  conversations are kept, and Minimum offers to download the model again next time.
 - **Updates**: check now, or let Minimum check once a day.
 
 <p align="center">
@@ -175,9 +281,9 @@ which is what makes it fast. Intel Macs are not supported.
 | | Minimum | Recommended |
 | --- | --- | --- |
 | **Chip** | Apple M1 | Any newer M-series chip (M2, M3, M4 and later, any variant) |
-| **Memory** | 8 GB unified memory | 16 GB or more, for longer conversations alongside other apps |
+| **Memory** | 8 GB unified memory | 16 GB or more, for longer conversations alongside other apps, or a bigger model of your own |
 | **macOS** | 14 Sonoma | The latest macOS |
-| **Disk** | About 3 GB free | |
+| **Disk** | About 3 GB free | More for a larger model of your own |
 
 <p><sub>Not sure what your Mac has? Open the Apple menu and choose <b>About This Mac</b>: it lists the chip and memory.</sub></p>
 
@@ -191,10 +297,29 @@ match. You can switch the daily check off in Settings, or run the install comman
 
 ## Privacy
 
-Minimum connects to the internet for only two things:
+Minimum connects to the internet for only three things:
 
-1. **The model download**, once, the first time it opens (or after you delete the model).
+1. **The model download**, once, the first time it opens (or after you delete the model). If you choose
+   your own model, Minimum also asks Hugging Face about the link you paste, then downloads the model
+   from there. It never signs in to Hugging Face.
 2. **The update check**, once a day, which you can switch off in Settings.
+3. **Web access**, only while the globe is on, and only for the questions you ask while it's on. The
+   globe is on by default. Switch it off beside the message box and this never happens.
+
+### What web access sends
+
+When the model looks something up, two things leave your Mac:
+
+- **Search words**, which the model writes itself, go to DuckDuckGo. If DuckDuckGo doesn't answer, they
+  go to Bing instead.
+- **Page requests** go to the sites the model opens, including any link you pasted in your question.
+
+Nothing else is sent: not your conversation, your earlier questions or your voice. These are ordinary
+web requests, so the sites at the other end see your Mac's internet address, as they would with any
+browser, and a request that says it comes from Minimum. The model writes the search words from your
+question, so they can include words from it. Minimum uses a private session that writes no cookies
+or cache to disk, and it doesn't keep the pages or search results it reads. The answer itself
+is saved in your conversation like any other.
 
 Your conversations, your voice and the answers never leave your Mac. Here's everything Minimum keeps,
 and where:
@@ -202,9 +327,13 @@ and where:
 | What | Where |
 | --- | --- |
 | The app | `/Applications/Minimum.app` |
-| The model | `~/Library/Application Support/Minimum/Models` |
+| The models | `~/Library/Application Support/Minimum/Models` |
+| Which model you chose | `~/Library/Application Support/Minimum/Models/model.json` |
 | Your conversations | `~/Library/Application Support/Minimum/conversations.json` |
 | Your settings | `~/Library/Preferences/au.com.vantic.minimum.plist` |
+
+`model.json` appears the first time you choose a model of your own, and records where on Hugging Face
+it came from.
 
 ## Uninstall
 
@@ -234,14 +363,44 @@ Yes. No subscription, no trial, no ads, no account. The source is open under the
 <details>
 <summary><b>Does anything I type get sent anywhere?</b></summary>
 <br>
-No. The model runs on your Mac, and Minimum has no server to send anything to. Switch off Wi-Fi after
-the model has downloaded and it keeps working exactly the same.
+Not your conversations. The model runs on your Mac, and Minimum has no server to send them to. The one
+exception is web access: while the globe is on, the search words the model writes go to DuckDuckGo (or
+Bing, if DuckDuckGo doesn't answer), and the pages it opens are requested from those sites. Nothing else
+goes with them. Switch the globe off, or switch off Wi-Fi once the model has downloaded, and nothing you
+type leaves your Mac. <a href="#what-web-access-sends">Here's exactly what is sent.</a>
+</details>
+
+<details>
+<summary><b>Does Minimum use the internet?</b></summary>
+<br>
+Only for three things: the model download, the daily update check, and web searches and pages when the
+globe is on. The answers are always worked out on your Mac. With the globe off, Minimum works the same
+with Wi-Fi switched off once the model has downloaded.
+</details>
+
+<details>
+<summary><b>Can Minimum look things up online?</b></summary>
+<br>
+Yes, with the globe on. It can search the web, open pages and follow links, and the status shows
+<b>Searching the web</b> while it does. It decides for itself when to go online, and small models don't
+always do it when they should. If you want something checked, say so, or paste the link and Minimum
+will open the page for you. See <a href="#web-access">Web access</a>.
+</details>
+
+<details>
+<summary><b>Can I use my own model?</b></summary>
+<br>
+Yes. Paste a Hugging Face link under <b>Use your own model</b> at first launch, or in Settings under
+<b>Use a different model</b>. It has to be a public model with a single GGUF file, and Minimum keeps
+one model at a time: choosing another replaces the one you have, and you can switch back to Minimum 1.0
+in Settings. A model you choose carries its own licence. See
+<a href="#use-your-own-model">Use your own model</a>.
 </details>
 
 <details>
 <summary><b>Why does it need Apple silicon and 8 GB of memory?</b></summary>
 <br>
-The model is about 2.7 GB and runs on the GPU built into M-series chips, which shares the Mac's
+Minimum 1.0 is about 2.7 GB and runs on the GPU built into M-series chips, which shares the Mac's
 unified memory. 8 GB leaves room for the model, the conversation and your other apps. Intel Macs
 don't have that GPU and memory design, so Minimum doesn't run on them.
 </details>
@@ -257,8 +416,8 @@ from the start.
 <details>
 <summary><b>Can I free up space without uninstalling?</b></summary>
 <br>
-Yes. Open Settings and hold <b>Delete model</b>. That frees 2.69 GB and keeps your conversations.
-Minimum offers to download it again when you next need it.
+Yes. Open Settings and hold <b>Delete model</b>. That frees the model's space (2.69 GB for Minimum 1.0)
+and keeps your conversations. Minimum offers to download it again when you next need it.
 </details>
 
 <details>
@@ -295,7 +454,7 @@ open ~/Library/Developer/Minimum/dist/Minimum.app
 
 | Path | What it is |
 | --- | --- |
-| `Sources/Minimum` | The Mac app: window, model download, updates, settings (Swift, AppKit) |
+| `Sources/Minimum` | The Mac app: window, model download and switching, web access, updates, settings (Swift, AppKit) |
 | `Sources/CEngine` | The engine that runs the model and dictation on your Mac (C++) |
 | `ui` | The interface (React, TypeScript, Tailwind), shown inside the app |
 | `scripts` | Build, sign and release scripts |
@@ -327,12 +486,15 @@ run the models, [Sparkle](https://sparkle-project.org) handles updates, and the 
 components from [React Bits](https://reactbits.dev). Their licences are in
 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
+Web access reads search results from [DuckDuckGo](https://duckduckgo.com), or from Bing if DuckDuckGo
+doesn't answer. No code from either is included, and Minimum isn't affiliated with them.
+
 ## Licence
 
 Minimum is released under the [MIT licence](LICENSE). Copyright © 2026 Vantic.
 
 The models aren't part of this repository or the app download. They are covered by their own
-licences, listed above.
+licences, listed above. A model you choose yourself keeps the licence its publisher gave it.
 
 <br>
 

@@ -7,7 +7,8 @@ final class Engine {
 
     enum State: String { case unloaded, loading, loaded, unloading }
 
-    /// The names the files are kept under on this Mac (see ModelStore for where they come from).
+    /// The names Minimum 1.0 and the speech model are kept under on this Mac (see ModelStore for where they come
+    /// from). A model the person chose themselves keeps the name it was published under.
     static let modelFile = "Minimum 1.0.gguf"
     static let speechFile = "Minimum Voice.bin"
     static let modelName = "Minimum 1.0"
@@ -24,6 +25,8 @@ final class Engine {
     private var _state: State = .unloaded
     private var shutDown = false
     private var unloadQueued = false
+    /// Set while the model is being replaced, so no load can start in the gap between the old one going and the new one being chosen.
+    private var loadsHeld = false
     private var activityCount = 0
     private var activity: NSObjectProtocol?
 
@@ -65,7 +68,29 @@ final class Engine {
     /// Only a copy that has passed its fingerprint check is ever handed to the engine.
     static func resource(_ name: String) -> String? { ModelStore.verifiedPath(named: name) }
 
-    static var modelBytes: Int64 { ModelStore.files[0].bytes }
+    /// Whether the model that is active takes thinking levels. Read from the loaded model; before a load, from
+    /// what was found when it was downloaded.
+    var thinks: Bool { state == .loaded ? mm_supports_thinking() : ModelStore.active.thinks }
+
+    /// What a failed `mm_load` means in plain words. A model the person chose is described as such: it may
+    /// simply be one llama.cpp doesn't support yet.
+    static func loadFailure(_ rc: Int32, custom: Bool) -> String {
+        switch rc {
+        case -9: return "Minimum is closing."
+        case -2 where custom: return "This Mac doesn't have enough free memory to run this model."
+        case -3 where custom: return "This model isn't supported yet: it has no chat format Minimum can read."
+        case _ where custom: return "This model isn't supported yet."
+        default: return "The model failed to load (code \(rc))."
+        }
+    }
+
+    /// Reads a downloaded model's header without loading it. Nil when Minimum can't run it, with the reason.
+    static func inspect(_ path: String) -> (info: mm_model_info?, failure: String?) {
+        mm_backend_init()
+        var info = mm_model_info()
+        let rc = mm_inspect(path, &info)
+        return rc == 0 ? (info, nil) : (nil, loadFailure(rc, custom: true))
+    }
 
     // MARK: - Load / unload
 
@@ -73,14 +98,17 @@ final class Engine {
     /// to do (already loaded or loading), so callers should not announce a fresh load.
     func load(completion: @escaping (Result<Double, Error>) -> Void) {
         guard !isShutDown else { completion(.failure(EngineError("Minimum is closing."))); return }
+        stateLock.lock(); let held = loadsHeld; stateLock.unlock()
+        guard !held else { completion(.failure(EngineError("Minimum is changing its model. Try again in a moment."))); return }
         guard state == .unloaded else { completion(.success(0)); return }
         set(.loading)
         llmQueue.async {
             self.withActivity("Loading the model") {
                 let t0 = Date()
-                guard let path = Engine.resource(Engine.modelFile) else {
+                let file = ModelStore.activeFile
+                guard let path = ModelStore.verifiedPath(named: file.name) else {
                     self.set(.unloaded)
-                    completion(.failure(EngineError("The Minimum 1.0 model hasn't been downloaded yet.")))
+                    completion(.failure(EngineError("The model hasn't been downloaded yet.")))
                     return
                 }
                 let rc = mm_load(path, Int32(Engine.contextTokens))
@@ -90,9 +118,21 @@ final class Engine {
                     completion(.success(max(Date().timeIntervalSince(t0), 0.001)))
                 } else {
                     self.set(.unloaded)
-                    completion(.failure(EngineError(rc == -9 ? "Minimum is closing."
-                                                              : "The model failed to load (code \(rc)).")))
+                    completion(.failure(EngineError(Engine.loadFailure(rc, custom: ModelStore.active.kind == .custom))))
                 }
+            }
+        }
+    }
+
+    /// Unloads the model, runs `swap` (which changes which model is active and removes the old file) and leaves
+    /// the engine unloaded. Loads are refused until it is done, so none can slip in between.
+    func replaceModel(swap: @escaping () -> Void, completion: @escaping () -> Void) {
+        stateLock.lock(); loadsHeld = true; stateLock.unlock()
+        unload { [self] in
+            llmQueue.async {
+                swap()
+                self.stateLock.lock(); self.loadsHeld = false; self.stateLock.unlock()
+                completion()
             }
         }
     }
@@ -136,6 +176,14 @@ final class Engine {
     }
 
     var contextSize: Int { Int(mm_context_size()) }
+
+    /// `text` with anything the model would read as one of its own special tokens (chat markers, think and tool
+    /// tags) broken up, so a web page can't forge a turn.
+    func defang(_ text: String) -> String {
+        guard let c = mm_defang(text) else { return text }
+        defer { mm_free(c) }
+        return String(cString: c)
+    }
 
     // MARK: - Generation
 

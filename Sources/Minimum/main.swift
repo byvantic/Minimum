@@ -9,6 +9,23 @@ if CommandLine.arguments.contains("--selftest") {
     exit(0)
 }
 
+// `Minimum --webtest "question"` and `Minimum --webtool search|fetch "text"` check web access (see WebTest.swift).
+if CommandLine.arguments.contains("--webtest") || CommandLine.arguments.contains("--webtool") {
+    WebTest.run(CommandLine.arguments)
+    exit(0)
+}
+
+// `Minimum --byotest <link>` checks "bring your own model" end to end in a scratch folder (see ByoTest.swift).
+if CommandLine.arguments.contains("--byotest") {
+    ByoTest.start(CommandLine.arguments)
+    dispatchMain()
+}
+
+// `Minimum --wctest` drives the native side of the interface without a window (see ControllerTest.swift).
+if CommandLine.arguments.contains("--wctest") {
+    ControllerTest.start(CommandLine.arguments)
+}
+
 // Minimum is a plain AppKit app: one window, one model (downloaded on first launch).
 let app = NSApplication.shared
 let delegate = AppDelegate()

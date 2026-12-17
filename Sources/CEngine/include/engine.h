@@ -24,8 +24,25 @@ typedef void (*mm_piece_cb)(const char * piece, int32_t length, int32_t n_genera
 
 // ---- language model ----
 void mm_backend_init(void);
-// 0 on success. n_ctx <= 0 picks a default.
+// 0 on success. n_ctx <= 0 picks a default (and a model trained on less is given only what it was trained on).
+// -1: llama.cpp can't read the file (an architecture it doesn't know, or not a model); -2: the context
+// couldn't be created (usually memory); -3: no chat format Minimum can render; -9: the app is closing.
 int32_t mm_load(const char * gguf_path, int32_t n_ctx);
+
+typedef struct {
+    bool    thinks;          // the chat template writes <think> blocks
+    int32_t context_train;   // the context length the model was trained for
+} mm_model_info;
+// Reads a GGUF's header without loading its weights, so a download can be checked before it replaces
+// anything. Returns what mm_load would for the file, except that it never allocates the model.
+int32_t mm_inspect(const char * gguf_path, mm_model_info * out);
+// Whether the loaded model thinks. When it doesn't, every thinking level answers directly.
+bool    mm_supports_thinking(void);
+// `text` with every run the loaded model would read as one of its own special tokens (chat markers, think and
+// tool tags) broken by a zero-width space after its first character. Text from outside, such as a web page,
+// goes through this before it joins a conversation, so it can't forge a turn. Returns a malloc'd UTF-8 string
+// (free with mm_free); with no model loaded the text comes back unchanged.
+char *  mm_defang(const char * text);
 void    mm_unload(void);
 bool    mm_is_loaded(void);
 int32_t mm_context_size(void);

@@ -78,6 +78,8 @@ export interface PromptBarProps {
   live?: { text: string; n: number } | null;
   /** Minimum: hide the + sources and attachments button. */
   hidePlus?: boolean;
+  /** Minimum: hides the response-style button (for a model that doesn't think) while keeping the chosen level. */
+  hideEffort?: boolean;
   /** Minimum: called when a slash command is picked, instead of inserting its name. */
   onCommand?: (key: string) => void;
   background?: string;
@@ -279,6 +281,7 @@ const PromptBar: React.FC<PromptBarProps> = ({
   insert,
   live,
   hidePlus = false,
+  hideEffort = false,
   onCommand,
   background = '#ffffff',
   color = '#1C1C1E',
@@ -328,7 +331,7 @@ const PromptBar: React.FC<PromptBarProps> = ({
     parsed && (parsed.kind === 'slash' ? parsed.start === 0 && commands.length > 0 : sources.length > 0) ? parsed : null;
   const open = plusOpen
     ? 'at'
-    : (token?.kind ?? (modelOpen ? 'model' : effortOpen && efforts.length ? 'effort' : null));
+    : (token?.kind ?? (modelOpen ? 'model' : effortOpen && efforts.length && !hideEffort ? 'effort' : null));
   const query = plusOpen ? '' : (token?.query ?? '');
   const list = useMemo<Row[]>(() => {
     if (open === 'at') return sources.filter(s => s.name.toLowerCase().includes(query));
@@ -933,7 +936,7 @@ const PromptBar: React.FC<PromptBarProps> = ({
               <HugeiconsIcon icon={ArrowDown01Icon} size={14} strokeWidth={2} />
             </button>
           ) : null}
-          {efforts.length > 0 ? (
+          {efforts.length > 0 && !hideEffort ? (
             <button
               type="button"
               className="inline-flex h-9 min-w-0 cursor-pointer @max-[328px]/prompt:h-[34px] @max-[328px]/prompt:gap-1 @max-[328px]/prompt:px-1.5 [&>span]:truncate [&>svg]:shrink-0 focus-visible:[outline:1px_solid_color-mix(in_srgb,var(--pb-ink)_40%,transparent)] focus-visible:[outline-offset:1px] touch-manipulation items-center gap-1.5 rounded-[var(--pb-inner)] border-0 bg-[color-mix(in_srgb,var(--pb-ink)_6%,transparent)] px-3 text-[13px] tracking-[-0.015em] font-medium outline-none select-none [color:color-mix(in_srgb,var(--pb-ink)_84%,transparent)] [font-family:inherit] [-webkit-tap-highlight-color:transparent] motion-safe:[transition:background-color_var(--pb-fade),color_var(--pb-fade)] data-[on]:[background:color-mix(in_srgb,var(--pb-ink)_8%,transparent)] data-[on]:[color:var(--pb-ink)] [@media(hover:hover)_and_(pointer:fine)]:hover:[background:color-mix(in_srgb,var(--pb-ink)_8%,transparent)] [@media(hover:hover)_and_(pointer:fine)]:hover:[color:var(--pb-ink)] motion-safe:[&>svg]:transition-transform [&[aria-haspopup]>svg]:opacity-70 data-[on]:[&[aria-haspopup]>svg]:[transform:rotate(180deg)] [&[aria-haspopup=dialog]]:min-w-[54px] justify-center [&[aria-haspopup=dialog][data-max]]:[color:color-mix(in_srgb,var(--pb-spark)_18%,var(--pb-ink))] [&[aria-haspopup=dialog][data-max]]:[text-shadow:0_1px_4px_var(--pb-bg)]"

@@ -13,7 +13,8 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     let webView: WKWebView
     private let engine: Engine
     private let recorder = Recorder()
-    private var activeRequest: String?
+    /// The reply being written. Stop cancels it, which also stops a search or a page download in progress.
+    private var activeReply: (id: String, loop: ReplyLoop)?
     private var lastLevelSent = Date.distantPast
     /// Bumped on every mic start, stop and cancel. A microphone-permission answer that arrives late
     /// (the system prompt takes focus, so the pill cancels first) is ignored instead of starting a ghost recording.
@@ -24,6 +25,10 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     private var partialBusy = false
     /// First-launch model download (the setup screen). Nil once the models are in place.
     private let downloader = ModelDownloader()
+    /// Settings: replacing the model that is installed with another one, which keeps the old one running until the new one is ready.
+    private let switcher: ModelSwitch
+    /// What the last "Find model" turned up, so the file the person picks is looked up from it.
+    private var found: HuggingFace.Resolution?
     private var adopting = false
     /// Sparkle's updater, handed over by the app delegate (Settings › Updates).
     var updater: SPUUpdater?
@@ -32,6 +37,7 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
 
     init(engine: Engine) {
         self.engine = engine
+        switcher = ModelSwitch(engine: engine)
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(BundleSchemeHandler(), forURLScheme: "minimum")
         let content = WKUserContentController()
@@ -61,6 +67,9 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         downloader.onEvent = { [weak self] e in
             DispatchQueue.main.async { self?.setupEvent(e) }
         }
+        // A reply being written is never cut short by a model swap: it waits for the reply to end.
+        switcher.isBusy = { [weak self] in self?.activeReply != nil }
+        switcher.onEvent = { [weak self] e in self?.switchEvent(e) }
         recorder.onLevel = { [weak self] level in
             guard let self else { return }
             let now = Date()
@@ -135,6 +144,7 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     // interface back instead of leaving a blank window. The page re-sends hello and loadChats on load.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         engine.stop()
+        activeReply?.loop.cancel()
         stopRecordingIfNeeded()
         webView.load(URLRequest(url: Self.appURL))
     }
@@ -162,7 +172,11 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         }
     }
 
+    /// Development hook (`--wctest`): hears every event the page would, with no page needed.
+    var onEvent: ((_ type: String, _ payload: [String: Any]) -> Void)?
+
     private func emit(_ type: String, _ payload: [String: Any]) {
+        onEvent?(type, payload)
         var msg = payload
         msg["type"] = type
         guard let data = try? JSONSerialization.data(withJSONObject: msg),
@@ -180,7 +194,7 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         handle(body)
     }
 
-    private func handle(_ body: [String: Any]) {
+    func handle(_ body: [String: Any]) {
         guard let cmd = body["cmd"] as? String else { return }
         switch cmd {
         case "drag":
@@ -205,16 +219,14 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         case "jslog":
             FileHandle.standardError.write("js[\(body["level"] ?? "")] \(body["text"] ?? "")\n".data(using: .utf8)!)
         case "hello":
-            if !downloader.running { ModelStore.pruneStale() }
-            emit("hello", [
-                "llm": engine.state.rawValue,
-                "model": Engine.modelName,
-                "quant": Engine.quant,
-                "modelBytes": Engine.modelBytes,
-                "context": Engine.contextTokens,
-                "setup": setupSnapshot(),
-            ])
+            if !downloader.running { ModelStore.pruneStale(keeping: switcher.target?.file) }
+            var hello = modelInfo()
+            hello["llm"] = engine.state.rawValue
+            hello["context"] = Engine.contextTokens
+            hello["setup"] = setupSnapshot()
+            emit("hello", hello)
             adoptIfNeeded()
+            vetChosenModel()
             // Settings › "Load when Minimum opens": once per launch, never on a page reload.
             let launchLoad = !autoLoaded && UserDefaults.standard.bool(forKey: Self.loadAtLaunchKey)
                 && ModelStore.allReady && engine.state == .unloaded
@@ -238,20 +250,36 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             downloader.start()
         case "setupPause":
             downloader.pause()
+        case "findModel":
+            findModel(body["link"] as? String ?? "")
+        case "useModel":
+            useModel(path: body["path"] as? String ?? "")
+        case "useMinimum":
+            useMinimum()
+        case "cancelSwitch":
+            switcher.cancel()
         case "load":
             engine.load { [weak self] result in
+                guard let self else { return }
                 switch result {
                 case .success(let secs):
-                    if secs > 0 { self?.emit("loaded", ["seconds": secs, "context": self?.engine.contextSize ?? 0]) }
+                    if secs > 0 {
+                        self.noteThinking()
+                        self.emit("loaded", ["seconds": secs, "context": self.engine.contextSize])
+                    }
                     // 0 means it was already loaded or loading: just re-sync the interface with the truth.
-                    else if let self { self.emit("state", ["llm": self.engine.state.rawValue]) }
-                case .failure(let e): self?.emit("error", ["message": e.localizedDescription])
+                    else { self.emit("state", ["llm": self.engine.state.rawValue]) }
+                case .failure(let e):
+                    self.emit("error", ["message": e.localizedDescription])
+                    // A model the person chose may be one that can't run here: say so where they can act on it.
+                    if ModelStore.active.kind == .custom { self.emit("modelProblem", ["message": e.localizedDescription]) }
                 }
             }
         case "unload":
             engine.unload()
         case "stop":
             engine.stop()
+            activeReply?.loop.cancel()
         case "loadChats":
             emit("chats", ["data": ChatStore.load()])
         case "saveChats":
@@ -296,16 +324,22 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
 
     private func emitSettings() {
         let info = Bundle.main.infoDictionary ?? [:]
+        let model = ModelStore.active
         var s: [String: Any] = [
             "version": info["CFBundleShortVersionString"] as? String ?? "",
             "build": info["CFBundleVersion"] as? String ?? "",
             "modelReady": ModelStore.allReady,
             "modelBytes": ModelStore.bytesOnDisk,
             "free": ModelStore.freeBytes,
+            "modelName": model.name,
+            "quant": model.quant,
+            "custom": model.kind == .custom,
+            "minimumBytes": ModelStore.minimumFile.bytes,
             "loadAtLaunch": UserDefaults.standard.bool(forKey: Self.loadAtLaunchKey),
             "autoUpdates": updater?.automaticallyChecksForUpdates ?? false,
             "canUpdate": updater != nil,
         ]
+        if model.kind == .custom { s["repo"] = model.repo }
         if let d = updater?.lastUpdateCheckDate { s["lastCheck"] = d.timeIntervalSince1970 * 1000 }
         emit("settings", s)
     }
@@ -314,12 +348,10 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     /// and sends the interface back to the setup screen. The app and the conversations stay.
     private func deleteModel() {
         downloader.pause()
+        if let t = switcher.target { switcher.cancel(); ModelStore.remove(t.asFile) }
         stopRecordingIfNeeded()
         engine.unload { [weak self] in
-            for f in ModelStore.files {
-                try? FileManager.default.removeItem(at: ModelStore.path(f))
-                try? FileManager.default.removeItem(at: ModelStore.partPath(f))
-            }
+            ModelStore.files.forEach(ModelStore.remove)
             ModelStore.pruneStale()
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -333,8 +365,12 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
 
     private func setupSnapshot(_ phase: String? = nil) -> [String: Any] {
         let ready = ModelStore.allReady
-        return ["phase": phase ?? (ready ? "ready" : downloader.running ? "downloading" : "needed"),
-                "done": ModelStore.bytesOnDisk, "total": ModelStore.totalBytes, "free": ModelStore.freeBytes]
+        let model = ModelStore.active
+        // A model the person chose is not ready until it has been checked (see vetChosenModel).
+        let vetting = ready && model.kind == .custom && model.thinking == nil
+        return ["phase": phase ?? (vetting ? "verifying" : ready ? "ready" : downloader.running ? "downloading" : "needed"),
+                "done": ModelStore.bytesOnDisk, "total": ModelStore.totalBytes, "free": ModelStore.freeBytes,
+                "model": model.name, "custom": model.kind == .custom]
     }
 
     /// Model files of the right size that have no fingerprint record yet (copied in by hand, or the record
@@ -369,6 +405,7 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             emit("setup", setupSnapshot("needed"))
         case .finished:
             emit("setup", setupSnapshot())
+            vetChosenModel()
         case .failed(let message):
             var s = setupSnapshot("error")
             s["message"] = message
@@ -425,14 +462,10 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
                   let c = m["content"] as? String else { return nil }
             return (r, c)
         }
-        let messages = [(role: "system", content: SystemPrompt.text())] + turns
         // Thinking level from the prompt bar. Instant skips thinking; Ultra may think four times longer.
-        let level = (body["thinking"] as? String) ?? "balanced"
-        let thinkBudget = level == "instant" ? 0 : level == "ultra" ? 4096 : 1024
-        // Balanced thinks briefly and to the point; Ultra is left to deliberate as long as it likes.
-        let thinkOpener = level == "balanced" ? "We need to" : ""
-        let temperature: Float = level == "instant" ? 0.7 : 0.6
-        activeRequest = id
+        let level = ThinkingLevel(body["thinking"] as? String, thinks: engine.thinks, steered: ModelStore.active.kind == .minimum)
+        // The globe on this message: the model may search and open pages for this reply only.
+        let web = body["web"] as? Bool ?? false
 
         // Pieces are coalesced and flushed ~30 times a second so the UI stays smooth.
         let buffer = PieceBuffer()
@@ -448,14 +481,21 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         }
         timer.resume()
 
-        engine.generate(messages: messages, temperature: temperature, maxTokens: 8192, thinkBudget: thinkBudget,
-                        thinkOpener: thinkOpener, onPiece: { piece, n, ms in
+        let reply = ReplyLoop(engine: engine, turns: turns, web: web, level: level, onPiece: { piece, n, ms in
             buffer.append(piece, tokens: n, ms: ms)
+        }, onPhase: { [weak self] phase in
+            DispatchQueue.main.async {
+                switch phase {
+                case .thinking: self?.emit("phase", ["id": id, "phase": "thinking"])
+                case .searching(let tool, let query): self?.emit("phase", ["id": id, "phase": "searching", "tool": tool, "query": query])
+                }
+            }
         }, completion: { [weak self] result in
             DispatchQueue.main.async {
                 timer.cancel()
                 let (text, n, _) = buffer.drain()
                 guard let self else { return }
+                if self.activeReply?.id == id { self.activeReply = nil }
                 if !text.isEmpty { self.emit("delta", ["id": id, "text": text, "tokens": n, "tps": 0]) }
                 switch result {
                 case .success(let s):
@@ -468,6 +508,8 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
                 }
             }
         })
+        activeReply = (id, reply)
+        reply.start()
     }
 }
 
@@ -501,6 +543,137 @@ extension WebController {
         t = t.replacingOccurrences(of: #"[*_#`"“”‘’]"#, with: "", options: .regularExpression)
         t = t.trimmingCharacters(in: CharacterSet(charactersIn: " .!?:;,-–—'"))
         return t.split(separator: " ").prefix(5).joined(separator: " ")
+    }
+}
+
+// MARK: - Choosing the model
+
+extension WebController {
+    /// What the interface shows about the model that is active: its name, rounding, size and whether it thinks.
+    fileprivate func modelInfo() -> [String: Any] {
+        let m = ModelStore.active
+        return ["model": m.name, "quant": m.quant, "modelBytes": m.bytes, "custom": m.kind == .custom, "thinking": m.thinks]
+    }
+
+    /// After a load, records whether the model really thinks, so the thinking levels follow what it is.
+    fileprivate func noteThinking() {
+        var c = ModelStore.active
+        guard c.kind == .custom, c.thinking != engine.thinks else { return }
+        c.thinking = engine.thinks
+        ModelStore.setActive(c)
+        emit("model", modelInfo())
+    }
+
+    /// A model the person chose is checked once it has downloaded, before anything calls it ready: llama.cpp
+    /// has to be able to read it, and whether it thinks is recorded. One it can't read is deleted and
+    /// Minimum 1.0 is selected again, so the person is never left with a model that cannot run.
+    fileprivate func vetChosenModel() {
+        let c = ModelStore.active
+        guard c.kind == .custom, c.thinking == nil, ModelStore.isVerified(c.asFile) else { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let (info, failure) = Engine.inspect(ModelStore.path(c.asFile).path)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let info {
+                    var checked = c
+                    checked.thinking = info.thinks
+                    ModelStore.setActive(checked)
+                    self.emit("model", self.modelInfo())
+                    self.emit("setup", self.setupSnapshot())
+                } else {
+                    ModelStore.remove(c.asFile)
+                    ModelStore.setActive(.minimum)
+                    self.emit("model", self.modelInfo())
+                    var s = self.setupSnapshot("needed")
+                    s["message"] = "\(failure ?? "This model isn't supported yet.") Minimum has set it aside. Choose another model, or download Minimum 1.0."
+                    self.emit("setup", s)
+                }
+            }
+        }
+    }
+
+    /// Looks a pasted link up on Hugging Face and answers with the files that can be chosen.
+    fileprivate func findModel(_ link: String) {
+        Task { [weak self] in
+            let reply: [String: Any]
+            var resolved: HuggingFace.Resolution?
+            do {
+                let r = try await HuggingFace.resolve(link)
+                resolved = r
+                let pick = HuggingFace.recommended(r.files)
+                let files = r.files.map { c -> [String: Any] in
+                    let fit = HuggingFace.fit(bytes: c.bytes)
+                    return ["path": c.path, "name": HuggingFace.displayName(repo: r.repo, file: c.fileName), "bytes": c.bytes,
+                            "quant": c.quant ?? "", "fit": fit.rawValue, "note": HuggingFace.note(for: fit, bytes: c.bytes) ?? "",
+                            "recommended": c == pick]
+                }
+                // The suggestion first, then the rest from smallest up.
+                reply = ["ok": true, "link": link, "repo": r.repo, "files": files.filter { $0["recommended"] as? Bool == true } + files.filter { $0["recommended"] as? Bool != true }]
+            } catch {
+                reply = ["ok": false, "link": link, "message": error.localizedDescription]
+            }
+            DispatchQueue.main.async {
+                self?.found = resolved
+                self?.emit("modelFound", reply)
+            }
+        }
+    }
+
+    /// The person chose a file from what Find turned up. With no model installed (first launch) it becomes the
+    /// model and the setup download starts; with one installed, it is downloaded beside it and swapped in.
+    fileprivate func useModel(path: String) {
+        func refuse(_ m: String) { emit("modelRefused", ["message": m]) }
+        guard let r = found, let c = r.files.first(where: { $0.path == path }) else { return refuse("Find the model again, then choose a file.") }
+        let fit = HuggingFace.fit(bytes: c.bytes)
+        if fit == .refuse { return refuse(HuggingFace.note(for: fit, bytes: c.bytes) ?? "That model is too large for this Mac.") }
+        let choice = HuggingFace.choice(c, in: r, avoiding: [ModelStore.activeFile.name, Engine.modelFile, Engine.speechFile])
+        if choice.sha256 == ModelStore.active.sha256 { return refuse("That's the model you're already using.") }
+        install(choice, refuse: refuse)
+    }
+
+    /// Goes back to Minimum 1.0 after a model the person chose.
+    fileprivate func useMinimum() {
+        guard ModelStore.active.kind == .custom else { return emit("modelRefused", ["message": "You're already using Minimum 1.0."]) }
+        install(.minimum) { self.emit("modelRefused", ["message": $0]) }
+    }
+
+    private func install(_ choice: ModelStore.Choice, refuse: (String) -> Void) {
+        if ModelStore.isVerified(ModelStore.activeFile) {
+            if downloader.running { return refuse("Wait for the current download to finish first.") }
+            if let why = switcher.start(choice) { refuse(why) }
+            return
+        }
+        // Nothing is installed yet (the setup screen): the choice is made now, and the download follows.
+        if downloader.running { return refuse("Pause the download first.") }
+        let free = ModelStore.freeBytes
+        let need = choice.bytes + 512 << 20
+        if free < need { return refuse(ModelSwitch.spaceMessage(need: need, free: free)) }
+        guard ModelStore.activate(choice) else { return refuse("Minimum couldn't save its settings. Check there's free space on this Mac.") }
+        emit("model", modelInfo())
+        emit("setup", setupSnapshot("needed"))
+        if choice.kind == .custom { downloader.start() }
+    }
+
+    fileprivate func switchEvent(_ e: ModelSwitch.Event) {
+        let name = switcher.target?.name ?? ModelStore.active.name
+        var s: [String: Any] = ["name": name]
+        switch e {
+        case .progress(let p):
+            s["phase"] = "downloading"; s["done"] = p.done; s["total"] = p.total; s["speed"] = p.bytesPerSecond
+            if let left = p.secondsLeft { s["eta"] = left }
+        case .verifying: s["phase"] = "verifying"
+        case .checking: s["phase"] = "checking"
+        case .swapping: s["phase"] = "swapping"
+        case .paused: s["phase"] = "idle"
+        case .failed(let m): s["phase"] = "error"; s["message"] = m
+        case .done(let c):
+            s["name"] = c.name; s["phase"] = "done"
+            emit("model", modelInfo())
+            emitSettings()
+            // The new model is loaded straight away, so a problem with it shows now rather than at the next question.
+            handle(["cmd": "load"])
+        }
+        emit("modelSwitch", s)
     }
 }
 
@@ -583,16 +756,11 @@ final class BundleSchemeHandler: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
 }
 
-/// Conversations live in ~/Library/Application Support/Minimum/conversations.json.
+/// Conversations live in ~/Library/Application Support/Minimum/conversations.json (see ModelStore.supportDir).
 /// Every read and write goes through one serial queue, so a load always sees the newest save.
 enum ChatStore {
     private static let queue = DispatchQueue(label: "minimum.store")
-    private static let dir: URL = {
-        let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Minimum", isDirectory: true)
-        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
-        return d
-    }()
+    private static let dir = ModelStore.supportDir
     private static var url: URL { dir.appendingPathComponent("conversations.json") }
 
     private static func log(_ s: String) {

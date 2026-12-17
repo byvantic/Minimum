@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 
 export type LatticeStatus = 'working' | 'done' | 'error';
 export type LatticePatternName =
@@ -213,12 +214,21 @@ const LatticeLoader: React.FC<LatticeLoaderProps> = ({
         </span>
       </span>
       <span className="inline-grid font-medium tracking-[-0.015em]" aria-hidden="true">
-        <span
-          className="ll-text [grid-area:1/1] self-center whitespace-nowrap opacity-0 [filter:blur(2px)] [transition:opacity_200ms_ease,filter_200ms_ease] data-[active]:opacity-100 data-[active]:[filter:none]"
-          data-active={status === 'working' ? '' : undefined}
-        >
-          {label}
-        </span>
+        {/* A new label fades in after the old one has faded out, so the loader and its timer carry on and only the words change. */}
+        <AnimatePresence mode="wait" initial={false}>
+          {status === 'working' ? (
+            <motion.span
+              key={label}
+              className="[grid-area:1/1] self-center whitespace-nowrap"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.12, ease: 'easeOut' }}
+            >
+              {label}
+            </motion.span>
+          ) : null}
+        </AnimatePresence>
         <span
           className="ll-text [grid-area:1/1] self-center whitespace-nowrap opacity-0 [filter:blur(2px)] [transition:opacity_200ms_ease,filter_200ms_ease] data-[active]:opacity-100 data-[active]:[filter:none]"
           data-active={status === 'done' ? '' : undefined}

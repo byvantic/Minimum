@@ -6,7 +6,7 @@ enum SelfTest {
         mm_backend_init()
         let e = Engine.shared
         let sem = DispatchSemaphore(value: 0)
-        print("model:", Engine.resource(Engine.modelFile) ?? "MISSING")
+        print("model:", Engine.resource(ModelStore.activeFile.name) ?? "MISSING")
         e.load { r in print("load:", r); sem.signal() }
         sem.wait()
         print("context:", e.contextSize)
