@@ -6,8 +6,13 @@ export type LlmState = 'unloaded' | 'loading' | 'loaded' | 'unloading'
 
 export type ThinkingLevel = 'instant' | 'balanced' | 'ultra'
 
+/** First-launch model download. `done` and `total` are bytes; `speed` bytes per second; `eta` seconds. */
+export type SetupPhase = 'needed' | 'downloading' | 'verifying' | 'ready' | 'error'
+export type SetupState = { phase: SetupPhase; done: number; total: number; free: number; speed?: number; eta?: number; message?: string }
+
 export type NativeEvent =
-  | { type: 'hello'; llm: LlmState; model: string; quant: string; modelBytes: number; context: number }
+  | { type: 'hello'; llm: LlmState; model: string; quant: string; modelBytes: number; context: number; setup: SetupState }
+  | ({ type: 'setup' } & SetupState)
   | { type: 'state'; llm: LlmState }
   | { type: 'loaded'; seconds: number; context: number }
   | { type: 'delta'; id: string; text: string; tokens: number; tps: number }
@@ -27,6 +32,8 @@ export type Command =
   | { cmd: 'drag' }
   | { cmd: 'zoom' }
   | { cmd: 'load' }
+  | { cmd: 'setupStart' }
+  | { cmd: 'setupPause' }
   | { cmd: 'unload' }
   | { cmd: 'stop' }
   | { cmd: 'generate'; id: string; messages: { role: string; content: string }[]; thinking: ThinkingLevel; web: boolean }
@@ -70,12 +77,36 @@ export function send(c: Command) {
 
 // ---- Design-time stand-in so the interface can be previewed outside the app ----
 let mockState: LlmState = 'unloaded'
+// Preview the setup screen in a browser with ?setup in the address.
+const MOCK_TOTAL = 2691495283
+let mockDone = new URLSearchParams(location.search).has('setup') ? 0 : MOCK_TOTAL
+let mockTimer = 0
+const mockSetup = (phase: SetupPhase, extra: Partial<SetupState> = {}): SetupState =>
+  ({ phase, done: mockDone, total: MOCK_TOTAL, free: 412e9, ...extra })
 let mockRun: { id: string; start: number; timers: number[] } | null = null
 function emit(e: NativeEvent, ms = 0): number { return window.setTimeout(() => window.__minimum!.receive(e), ms) }
 function mock(c: Command) {
   switch (c.cmd) {
     case 'hello':
-      emit({ type: 'hello', llm: mockState, model: 'Minimum 1.0', quant: 'Q4_K_S', modelBytes: 2631774272, context: 16384 }, 50)
+      emit({ type: 'hello', llm: mockState, model: 'Minimum 1.0', quant: 'Q4_K_S', modelBytes: 2631774272, context: 16384,
+        setup: mockSetup(mockDone >= MOCK_TOTAL ? 'ready' : 'needed') }, 50)
+      break
+    case 'setupStart':
+      clearInterval(mockTimer)
+      mockTimer = window.setInterval(() => {
+        mockDone = Math.min(MOCK_TOTAL, mockDone + 9.6e6 + Math.random() * 2e6)
+        if (mockDone < MOCK_TOTAL) {
+          window.__minimum!.receive({ type: 'setup', ...mockSetup('downloading', { speed: 41e6, eta: (MOCK_TOTAL - mockDone) / 41e6 }) })
+          return
+        }
+        clearInterval(mockTimer)
+        window.__minimum!.receive({ type: 'setup', ...mockSetup('verifying') })
+        emit({ type: 'setup', ...mockSetup('ready') }, 900)
+      }, 250)
+      break
+    case 'setupPause':
+      clearInterval(mockTimer)
+      emit({ type: 'setup', ...mockSetup('needed') })
       break
     case 'load':
       mockState = 'loading'; emit({ type: 'state', llm: 'loading' })

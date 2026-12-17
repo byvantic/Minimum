@@ -1,5 +1,5 @@
 // swift-tools-version: 6.0
-// Minimum: a native macOS app with one bundled model.
+// Minimum: a native macOS app with one local model (downloaded on first launch) and Sparkle updates.
 // llama.cpp and whisper.cpp are compiled as static libraries (scripts/build-engines.sh)
 // and linked straight into the app binary.
 import PackageDescription
@@ -24,6 +24,9 @@ let libs = ["whisper", "llama", "ggml", "ggml-cpu", "ggml-metal", "ggml-blas", "
 let package = Package(
     name: "Minimum",
     platforms: [.macOS(.v14)],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.6.0"),
+    ],
     targets: [
         .target(
             name: "CEngine",
@@ -40,9 +43,11 @@ let package = Package(
         ),
         .executableTarget(
             name: "Minimum",
-            dependencies: ["CEngine"],
+            dependencies: ["CEngine", .product(name: "Sparkle", package: "Sparkle")],
             path: "Sources/Minimum",
-            swiftSettings: [.swiftLanguageMode(.v5)]
+            swiftSettings: [.swiftLanguageMode(.v5)],
+            // Sparkle.framework is copied into Contents/Frameworks by scripts/build-app.sh.
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),
     ]
 )

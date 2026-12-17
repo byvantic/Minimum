@@ -1,7 +1,7 @@
 import Foundation
 import CEngine
 
-/// Owns the bundled models and runs all inference off the main thread.
+/// Owns the models and runs all inference off the main thread.
 final class Engine {
     static let shared = Engine()
 
@@ -59,25 +59,12 @@ final class Engine {
         return body()
     }
 
-    // MARK: - Model files (inside Minimum.app/Contents/Resources/Model)
+    // MARK: - Model files (downloaded on first launch, see ModelStore)
 
-    static func resource(_ name: String) -> String? {
-        if let url = Bundle.main.resourceURL?.appendingPathComponent("Model/\(name)"),
-           FileManager.default.fileExists(atPath: url.path) { return url.path }
-        // A shipped .app must never quietly read from the source tree.
-        guard !isPackaged else { return nil }
-        // Development fallback: running from `swift run` inside the project folder.
-        let dev = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Model/\(name)")
-        return FileManager.default.fileExists(atPath: dev.path) ? dev.path : nil
-    }
+    /// Only a copy that has passed its fingerprint check is ever handed to the engine.
+    static func resource(_ name: String) -> String? { ModelStore.verifiedPath(named: name) }
 
-    static var modelBytes: Int64 {
-        guard let p = resource(modelFile),
-              let a = try? FileManager.default.attributesOfItem(atPath: p) else { return 0 }
-        return (a[.size] as? NSNumber)?.int64Value ?? 0
-    }
+    static var modelBytes: Int64 { ModelStore.files[0].bytes }
 
     // MARK: - Load / unload
 
@@ -92,7 +79,7 @@ final class Engine {
                 let t0 = Date()
                 guard let path = Engine.resource(Engine.modelFile) else {
                     self.set(.unloaded)
-                    completion(.failure(EngineError("The bundled model file is missing.")))
+                    completion(.failure(EngineError("The Minimum 1.0 model hasn't been downloaded yet.")))
                     return
                 }
                 let rc = mm_load(path, Int32(Engine.contextTokens))

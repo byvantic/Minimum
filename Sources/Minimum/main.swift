@@ -7,7 +7,7 @@ if CommandLine.arguments.contains("--selftest") {
     exit(0)
 }
 
-// Minimum is a plain AppKit app: one window, one bundled model.
+// Minimum is a plain AppKit app: one window, one model (downloaded on first launch).
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

@@ -5,7 +5,7 @@ import { Delete02Icon, PencilEdit02Icon } from '@hugeicons/core-free-icons'
 import HoldButton from '@/components/HoldButton'
 import SwipeRow from '@/components/SwipeRow'
 import WarmTooltip, { WarmTooltipGroup } from '@/components/WarmTooltip'
-// The brand lockup from Minimum_Brand_Pack/03_wordmark (drip "m" + "inimum"), tight-cropped. Never recoloured.
+// The brand lockup (drip "m" + "inimum"), tight-cropped. Never recoloured.
 import lockup from '@/assets/lockup.svg'
 import type { Conversation, Minimum } from './useMinimum'
 

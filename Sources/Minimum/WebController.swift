@@ -21,6 +21,9 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     /// as `partial`. One pass at a time; the final pass on stop replaces whatever was shown.
     private var partialTimer: Timer?
     private var partialBusy = false
+    /// First-launch model download (the setup screen). Nil once the models are in place.
+    private let downloader = ModelDownloader()
+    private var adopting = false
 
     init(engine: Engine) {
         self.engine = engine
@@ -50,6 +53,9 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         webView.load(URLRequest(url: Self.appURL))
 
         engine.onState = { [weak self] s in self?.emit("state", ["llm": s.rawValue]) }
+        downloader.onEvent = { [weak self] e in
+            DispatchQueue.main.async { self?.setupEvent(e) }
+        }
         recorder.onLevel = { [weak self] level in
             guard let self else { return }
             let now = Date()
@@ -64,6 +70,9 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             self.finishRecording()
         }
     }
+
+    /// Called on quit: stops a model download (the part already fetched stays for next time).
+    func stopDownload() { downloader.cancelForQuit() }
 
     /// Called on quit: makes sure the microphone is released before the app goes away.
     func stopRecordingIfNeeded() {
@@ -181,13 +190,20 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         case "jslog":
             FileHandle.standardError.write("js[\(body["level"] ?? "")] \(body["text"] ?? "")\n".data(using: .utf8)!)
         case "hello":
+            if !downloader.running { ModelStore.pruneStale() }
             emit("hello", [
                 "llm": engine.state.rawValue,
                 "model": Engine.modelName,
                 "quant": Engine.quant,
                 "modelBytes": Engine.modelBytes,
                 "context": Engine.contextTokens,
+                "setup": setupSnapshot(),
             ])
+            adoptIfNeeded()
+        case "setupStart":
+            downloader.start()
+        case "setupPause":
+            downloader.pause()
         case "load":
             engine.load { [weak self] result in
                 switch result {
@@ -236,6 +252,53 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             _ = recorder.stop()
             emit("micState", ["recording": false])
         default: break
+        }
+    }
+
+    // MARK: - Setup (first-launch download)
+
+    private func setupSnapshot(_ phase: String? = nil) -> [String: Any] {
+        let ready = ModelStore.allReady
+        return ["phase": phase ?? (ready ? "ready" : downloader.running ? "downloading" : "needed"),
+                "done": ModelStore.bytesOnDisk, "total": ModelStore.totalBytes, "free": ModelStore.freeBytes]
+    }
+
+    /// Model files of the right size that have no fingerprint record yet (copied in by hand, or the record
+    /// was lost) are checked once instead of being downloaded again.
+    private func adoptIfNeeded() {
+        guard !ModelStore.allReady, !downloader.running, !adopting else { return }
+        let candidates = ModelStore.files.filter { !ModelStore.isVerified($0) &&
+            ((try? FileManager.default.attributesOfItem(atPath: ModelStore.path($0).path)[.size]) as? NSNumber)?.int64Value == $0.bytes }
+        guard !candidates.isEmpty else { return }
+        adopting = true
+        emit("setup", setupSnapshot("verifying"))
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            _ = ModelStore.adoptUnverified { _ in }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.adopting = false
+                self.emit("setup", self.setupSnapshot())
+            }
+        }
+    }
+
+    private func setupEvent(_ e: ModelDownloader.Event) {
+        switch e {
+        case .progress(let p):
+            var s = setupSnapshot("downloading")
+            s["done"] = p.done; s["total"] = p.total; s["speed"] = p.bytesPerSecond
+            if let left = p.secondsLeft { s["eta"] = left }
+            emit("setup", s)
+        case .verifying:
+            emit("setup", setupSnapshot("verifying"))
+        case .paused:
+            emit("setup", setupSnapshot("needed"))
+        case .finished:
+            emit("setup", setupSnapshot())
+        case .failed(let message):
+            var s = setupSnapshot("error")
+            s["message"] = message
+            emit("setup", s)
         }
     }
 

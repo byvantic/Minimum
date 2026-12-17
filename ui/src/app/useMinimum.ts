@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { onNative, send, type LlmState, type ThinkingLevel } from '@/lib/bridge'
+import { onNative, send, type LlmState, type SetupState, type ThinkingLevel } from '@/lib/bridge'
 
 export type Stats = { promptTokens: number; tokens: number; tps: number; seconds: number; promptMs: number; stopReason: number }
 export type Message = {
@@ -108,6 +108,7 @@ type RunClock = { t0: number; at: number; tokens: number; samples: number }
 
 export function useMinimum() {
   const [llm, setLlm] = useState<LlmState>('unloaded')
+  const [setup, setSetup] = useState<SetupState | null>(null)
   const [model, setModel] = useState<ModelInfo>({ name: 'Minimum 1.0', quant: 'Q4_K_S', bytes: 0, context: 16384 })
   const [messages, setMessages] = useState<Message[]>([])
   const [liveTps, setLiveTps] = useState(0)
@@ -260,8 +261,14 @@ export function useMinimum() {
       switch (e.type) {
         case 'hello':
           setLlm(e.llm)
+          setSetup(e.setup)
           setModel({ name: e.model, quant: e.quant, bytes: e.modelBytes, context: e.context })
           break
+        case 'setup': {
+          const { type: _t, ...rest } = e
+          setSetup(rest)
+          break
+        }
         case 'state':
           setLlm(e.llm)
           if (e.llm === 'unloaded') setLiveTps(0)
@@ -469,7 +476,7 @@ export function useMinimum() {
   const lastTps = settledStats?.tps ?? 0
 
   return {
-    llm, model, messages, generating, liveTps, lastTps, tpsHistory, loadSeconds, usedTokens, lastRun, micStopSignal,
+    setup, llm, model, messages, generating, liveTps, lastTps, tpsHistory, loadSeconds, usedTokens, lastRun, micStopSignal,
     mic, getMicLevel, transcript, liveTranscript, toast, notify,
     chats, chatId, newChat, openChat, deleteChat, deleteAll,
     load, unload, stop, ask, micStart, micStop, micCancel,

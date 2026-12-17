@@ -1,9 +1,12 @@
 import AppKit
 import AVFoundation
 import CEngine
+import Sparkle
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, SPUUpdaterDelegate {
     private var window: NSWindow!
+    /// Sparkle: checks the GitHub release feed once a day and offers new versions.
+    private var updater: SPUStandardUpdaterController!
     private var controller: WebController!
     private var terminating = false
     private var signalSources: [DispatchSourceSignal] = []
@@ -21,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         mm_backend_init()
+        updater = SPUStandardUpdaterController(startingUpdater: Engine.isPackaged, updaterDelegate: self, userDriverDelegate: nil)
         buildMenu()
 
         let frame = NSRect(x: 0, y: 0, width: 1120, height: 760)
@@ -110,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if terminating { return .terminateLater }
         terminating = true
         controller?.stopRecordingIfNeeded()
+        controller?.stopDownload()
         ChatStore.flush()
         DispatchQueue.global(qos: .userInitiated).async {
             Engine.shared.shutdown()
@@ -125,6 +130,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         Engine.shared.shutdown()      // already done on the normal path; kept as a safety net
     }
 
+    // MARK: - Updates
+
+    /// For testing a release before it is published: `defaults write au.com.vantic.minimum MinimumFeedURL
+    /// http://127.0.0.1:8765/appcast.xml` points the updater at a local copy of the feed.
+    func feedURLString(for updater: SPUUpdater) -> String? {
+        UserDefaults.standard.string(forKey: "MinimumFeedURL")
+    }
+
     // MARK: - Menu
 
     @objc private func newConversation() {
@@ -137,6 +150,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About Minimum", action: #selector(AppDelegate.showAbout(_:)), keyEquivalent: "")
+        let check = NSMenuItem(title: "Check for Updates…", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: "")
+        check.target = updater
+        appMenu.addItem(check)
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide Minimum", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())

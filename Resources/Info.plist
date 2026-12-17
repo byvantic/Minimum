@@ -19,6 +19,13 @@
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Minimum uses the microphone for on-device dictation. Audio never leaves this Mac.</string>
+  <!-- Updates (Sparkle): the feed is published with each GitHub release; only updates signed with
+       the matching private key (kept in the release Mac's keychain, account "minimum") are accepted. -->
+  <key>SUFeedURL</key><string>https://github.com/vanticstudio/minimum/releases/latest/download/appcast.xml</string>
+  <key>SUPublicEDKey</key><string>RhqoyaG0X5UCE1tAXKuzHqt3Tjo+lmJYRoTRLIRcVZQ=</string>
+  <key>SUEnableAutomaticChecks</key><true/>
+  <key>SUScheduledCheckInterval</key><integer>86400</integer>
+  <key>SUVerifyUpdateBeforeExtraction</key><true/>
   <key>NSHumanReadableCopyright</key><string>© 2026 Vantic</string>
 </dict>
 </plist>

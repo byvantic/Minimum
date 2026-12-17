@@ -7,6 +7,7 @@ import { Sidebar } from '@/app/Sidebar'
 import { MessageView } from '@/app/MessageView'
 import { Composer } from '@/app/Composer'
 import { EmptyState } from '@/app/EmptyState'
+import { SetupScreen } from '@/app/SetupScreen'
 import { send } from '@/lib/bridge'
 
 const focusPrompt = () => document.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true })
@@ -87,7 +88,26 @@ export default function App() {
     return () => window.removeEventListener('mousedown', onDown)
   }, [])
 
+  // First launch: the setup screen stays up until the models are downloaded and checked. Once it has
+  // shown "ready" it hands over and loads the model, so the first question can follow straight away.
+  const [setupOpen, setSetupOpen] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (!m.setup) return
+    if (m.setup.phase !== 'ready') setSetupOpen(true)
+    else setSetupOpen((open) => open ?? false)
+  }, [m.setup])
+  const finishSetup = useCallback(() => { setSetupOpen(false); load() }, [load])
+
   const empty = m.messages.length === 0
+
+  if (setupOpen === null) return <div data-drag="" className="h-full bg-ink" />
+  if (setupOpen && m.setup) {
+    return (
+      <motion.div key="setup" className="h-full" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }}>
+        <SetupScreen setup={m.setup} onDone={finishSetup} />
+      </motion.div>
+    )
+  }
 
   return (
     <div className="flex h-full bg-ink">
