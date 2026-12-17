@@ -3,7 +3,8 @@ import { AnimatePresence, motion } from 'motion/react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { HugeiconsIcon } from '@hugeicons/react'
-import { Copy01Icon, Tick02Icon } from '@hugeicons/core-free-icons'
+import { Copy01Icon, Download04Icon, Tick02Icon } from '@hugeicons/core-free-icons'
+import { onNative, send } from '@/lib/bridge'
 import LatticeLoader from '@/components/LatticeLoader'
 import ThoughtLine from '@/components/ThoughtLine'
 import StatusMark from '@/components/StatusMark'
@@ -58,6 +59,77 @@ const REMARK = [remarkGfm]
 const DISALLOWED = ['img']
 const MD_COMPONENTS: Components = {
   a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noreferrer" />,
+  pre: ({ node }) => {
+    // A fence's info string is "<language> <filename>", e.g. ```python hello.py. The language rides on
+    // the code element's class; whatever follows it (react-markdown's `meta`) may name the file.
+    const code = node?.children.find((c) => c.type === 'element' && c.tagName === 'code')
+    if (!code || code.type !== 'element') return null
+    const cls = code.properties?.className
+    const lang = (Array.isArray(cls) ? cls : []).map(String).find((c) => c.startsWith('language-'))?.slice(9) ?? ''
+    const meta = String((code.data as { meta?: string } | undefined)?.meta ?? '')
+    const text = code.children.map((c) => (c.type === 'text' ? c.value : '')).join('').replace(/\n$/, '')
+    return <CodeBlock lang={lang} file={fileName(meta)} text={text} />
+  },
+}
+
+/* ------------------------------------------------------------------ */
+/* Code blocks: copy, and download as a file                           */
+/* ------------------------------------------------------------------ */
+
+const EXT: Record<string, string> = {
+  python: 'py', py: 'py', javascript: 'js', js: 'js', typescript: 'ts', ts: 'ts', tsx: 'tsx', jsx: 'jsx',
+  json: 'json', html: 'html', css: 'css', bash: 'sh', sh: 'sh', shell: 'sh', zsh: 'sh', swift: 'swift',
+  markdown: 'md', md: 'md', yaml: 'yml', yml: 'yml', sql: 'sql', csv: 'csv', xml: 'xml', rust: 'rs',
+  go: 'go', java: 'java', c: 'c', cpp: 'cpp', ruby: 'rb', php: 'php', toml: 'toml', ini: 'ini', text: 'txt', txt: 'txt',
+}
+
+/** The first word of a fence's meta that looks like a file name, e.g. `notes.txt` or `title="a.py"`. */
+function fileName(meta: string): string | null {
+  for (const w of meta.split(/\s+/)) {
+    const v = w.replace(/^(?:title|file|filename)=/, '').replace(/^["']|["']$/g, '')
+    if (/^[\w][\w.\- ]*\.[A-Za-z0-9]{1,8}$/.test(v)) return v.split('/').pop() ?? v
+  }
+  return null
+}
+
+let saveSeq = 0
+
+function CodeBlock({ lang, file, text }: { lang: string; file: string | null; text: string }) {
+  const [copied, setCopied] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const timers = useRef<number[]>([])
+  useEffect(() => () => timers.current.forEach((t) => window.clearTimeout(t)), [])
+  const flash = (set: (v: boolean) => void) => {
+    set(true)
+    timers.current.push(window.setTimeout(() => set(false), 1400))
+  }
+  const onCopy = async () => { if (await copyText(text)) flash(setCopied) }
+  const onDownload = () => {
+    const id = `save-${++saveSeq}`
+    const off = onNative((e) => {
+      if (e.type !== 'saved' || e.id !== id) return
+      off()
+      if (e.ok) flash(setSaved)
+    })
+    send({ cmd: 'saveFile', id, name: file ?? `snippet.${EXT[lang.toLowerCase()] ?? 'txt'}`, content: text.endsWith('\n') ? text : text + '\n' })
+  }
+  const btn = 'flex h-6 items-center gap-1 rounded-md px-2 text-[12px] text-dim transition-colors hover:bg-black/5 hover:text-text focus-visible:bg-black/5 focus-visible:outline-none'
+  return (
+    <div className="code-block">
+      <div className="flex h-9 items-center gap-2 border-b border-line pl-4 pr-1.5">
+        <span className="min-w-0 flex-1 truncate font-code text-[12px] text-faint">{file ?? (lang || 'text')}</span>
+        <button type="button" onClick={onCopy} aria-label={copied ? 'Copied' : 'Copy code'} className={btn}>
+          <HugeiconsIcon icon={copied ? Tick02Icon : Copy01Icon} size={12} className={copied ? 'text-ok' : ''} />
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+        <button type="button" onClick={onDownload} aria-label={saved ? 'Saved' : `Download ${file ?? 'as a file'}`} className={btn}>
+          <HugeiconsIcon icon={saved ? Tick02Icon : Download04Icon} size={12} className={saved ? 'text-ok' : ''} />
+          {saved ? 'Saved' : 'Download'}
+        </button>
+      </div>
+      <pre><code className={lang ? `language-${lang}` : undefined}>{text}</code></pre>
+    </div>
+  )
 }
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/

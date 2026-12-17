@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CEngine
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
@@ -54,6 +55,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
 
         installSignalHandlers()
+        // Ask for the microphone as soon as the window is up on first launch, so dictation just works later.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.askForMicrophoneOnce() }
+    }
+
+    /// macOS never lets an app switch its own microphone access on: the most it allows is the system's
+    /// Allow prompt. On first launch that prompt appears; if access was refused before, the Microphone
+    /// page of System Settings opens instead, with Minimum listed there to switch on.
+    private func askForMicrophoneOnce() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: "askedForMicrophone") else { return }
+        defaults.set(true, forKey: "askedForMicrophone")
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .audio) { _ in }
+        case .denied:
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+                NSWorkspace.shared.open(url)
+            }
+        default: break
+        }
     }
 
     // MARK: - Quitting
@@ -115,7 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About Minimum", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "About Minimum", action: #selector(AppDelegate.showAbout(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide Minimum", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
@@ -151,6 +172,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         main.addItem(winItem)
 
         NSApp.mainMenu = main
+    }
+}
+
+// MARK: - About
+
+extension AppDelegate {
+    /// Name, "Version 1.0.0" (the build number is left off), who made it, and a link to vantic.com.au.
+    @objc func showAbout(_ sender: Any?) {
+        let centred = NSMutableParagraphStyle()
+        centred.alignment = .center
+        centred.lineSpacing = 2
+        let small = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        let credits = NSMutableAttributedString(string: "Made by Vantic in Australia\n", attributes: [
+            .font: small, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: centred])
+        credits.append(NSAttributedString(string: "vantic.com.au", attributes: [
+            .font: small, .link: URL(string: "https://vantic.com.au")!, .paragraphStyle: centred]))
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0"
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .applicationName: "Minimum",
+            .applicationVersion: version,
+            .version: "",
+            .credits: credits,
+        ])
+        NSApp.activate(ignoringOtherApps: true)
     }
 }
 

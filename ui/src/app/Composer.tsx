@@ -1,6 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import PromptBar from '@/components/PromptBar'
 import VoicePill from '@/components/VoicePill'
+import WarmTooltip from '@/components/WarmTooltip'
+import { HugeiconsIcon } from '@hugeicons/react'
+import { Globe02Icon } from '@hugeicons/core-free-icons'
 import type { Minimum } from './useMinimum'
 import type { ThinkingLevel } from '@/lib/bridge'
 
@@ -34,6 +37,14 @@ function ComposerView({ m }: { m: Minimum }) {
   const effort = useRef('Balanced')
   const [dictating, setDictating] = useState(false)
   const [cancelTick, setCancelTick] = useState(0)
+  // Internet access, remembered between launches. Sent with every message.
+  const [web, setWeb] = useState(() => localStorage.getItem('minimum.web') === 'on')
+  const webRef = useRef(web)
+  webRef.current = web
+  const toggleWeb = useCallback(() => setWeb((v) => {
+    localStorage.setItem('minimum.web', v ? 'off' : 'on')
+    return !v
+  }), [])
 
   // Esc cancels a recording, or else stops a running reply; so does ⌘. for the reply.
   // WebKit does not focus a button on click, so this cannot live on the pill or the textarea.
@@ -66,7 +77,7 @@ function ComposerView({ m }: { m: Minimum }) {
       notify(llm === 'loading' ? 'The model is still loading.' : 'Load the model first.')
       return false
     }
-    return ask(text, LEVELS[effort.current] ?? 'balanced')
+    return ask(text, LEVELS[effort.current] ?? 'balanced', webRef.current)
   }, [ready, llm, notify, ask])
   const onEffortChange = useCallback((e: string) => { effort.current = e }, [])
   const onCommand = useCallback((k: string) => (k === 'new' ? newChat() : k === 'unload' ? unload() : undefined), [newChat, unload])
@@ -75,7 +86,13 @@ function ComposerView({ m }: { m: Minimum }) {
   const stopSignal = micStopSignal + cancelTick
   const pill = useMemo(() => (
     // Keeps the caret in the prompt when the pill is pressed; pointer and click events are unaffected.
-    <span className="flex flex-none" onMouseDown={(e) => e.preventDefault()}>
+    <span className="flex flex-none items-center gap-1.5" onMouseDown={(e) => e.preventDefault()}>
+      <WarmTooltip content={web ? 'Internet access on' : 'Internet access off'} side="top" surfaceColor={INK} inkColor="#F1F1F3" size="sm">
+        <button type="button" onClick={toggleWeb} role="switch" aria-checked={web} aria-label="Internet access"
+          className={`grid size-9 place-items-center rounded-[10px] transition-[background-color,color,transform] duration-200 active:scale-95 ${web ? 'bg-[#1C1C1E] text-[#F1F1F3]' : 'bg-[rgba(28,28,30,0.06)] text-[#48484C] hover:bg-[rgba(28,28,30,0.1)]'}`}>
+          <HugeiconsIcon icon={Globe02Icon} size={17} strokeWidth={1.7} />
+        </button>
+      </WarmTooltip>
       <VoicePill
         mode="toggle" reactive="simulated" getLevel={getMicLevel} stopSignal={stopSignal}
         disabled={transcribing}
@@ -91,7 +108,7 @@ function ComposerView({ m }: { m: Minimum }) {
         }}
       />
     </span>
-  ), [transcribing, stopSignal, getMicLevel, micStart, micStop, micCancel])
+  ), [transcribing, stopSignal, getMicLevel, micStart, micStop, micCancel, web, toggleWeb])
 
   const placeholder = transcribing ? 'Transcribing…'
     : dictating || mic.recording ? 'Listening…'

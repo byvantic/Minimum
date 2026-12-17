@@ -369,7 +369,7 @@ export function useMinimum() {
   const stop = useCallback(() => send({ cmd: 'stop' }), [])
 
   /** Sends a prompt. Returns false when nothing was sent (empty text, or a reply is still running). */
-  const ask = useCallback((text: string, thinking: ThinkingLevel = 'balanced'): boolean => {
+  const ask = useCallback((text: string, thinking: ThinkingLevel = 'balanced', web = false): boolean => {
     const trimmed = text.trim()
     if (!trimmed || activeId.current) return false
     const user: Message = { id: uid(), role: 'user', content: trimmed }
@@ -382,7 +382,7 @@ export function useMinimum() {
     activeId.current = reply.id
     resetRun()
     setLive({ prompt: Math.ceil(chars / CHARS_PER_TOKEN), reply: 0 })
-    send({ cmd: 'generate', id: reply.id, thinking, messages: history })
+    send({ cmd: 'generate', id: reply.id, thinking, web, messages: history })
     setMessages((ms) => [...ms, user, reply])
     return true
   }, [resetRun])

@@ -19,6 +19,7 @@ export type NativeEvent =
   | { type: 'micError'; message: string }
   | { type: 'chats'; data: string }
   | { type: 'title'; chatId: string; title: string }
+  | { type: 'saved'; id: string; ok: boolean }
 
 export type Command =
   | { cmd: 'hello' }
@@ -27,13 +28,14 @@ export type Command =
   | { cmd: 'load' }
   | { cmd: 'unload' }
   | { cmd: 'stop' }
-  | { cmd: 'generate'; id: string; messages: { role: string; content: string }[]; thinking: ThinkingLevel }
+  | { cmd: 'generate'; id: string; messages: { role: string; content: string }[]; thinking: ThinkingLevel; web: boolean }
   | { cmd: 'micStart' }
   | { cmd: 'micStop' }
   | { cmd: 'micCancel' }
   | { cmd: 'loadChats' }
   | { cmd: 'saveChats'; data: string }
   | { cmd: 'title'; chatId: string; text: string }
+  | { cmd: 'saveFile'; id: string; name: string; content: string }
 
 type Listener = (e: NativeEvent) => void
 const listeners = new Set<Listener>()
@@ -108,6 +110,16 @@ function mock(c: Command) {
       emit({ type: 'transcript', text: 'This was dictated with the built-in speech model.' }, 700)
       break
     case 'micCancel': emit({ type: 'micState', recording: false }); break
+    case 'saveFile': {
+      // In a browser preview, a plain download stands in for the native save panel.
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(new Blob([c.content], { type: 'text/plain' }))
+      a.download = c.name
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+      emit({ type: 'saved', id: c.id, ok: true }, 50)
+      break
+    }
     case 'loadChats': emit({ type: 'chats', data: localStorage.getItem('minimum.chats') ?? '[]' }); break
     case 'saveChats': localStorage.setItem('minimum.chats', c.data); break
     case 'title': emit({ type: 'title', chatId: c.chatId, title: c.text.split(/\s+/).slice(0, 5).join(' ') }, 300); break

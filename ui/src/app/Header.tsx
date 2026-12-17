@@ -141,8 +141,8 @@ function HeaderImpl({ m }: { m: Minimum }) {
         <Identity llm={m.llm} name={m.model.name} quant={m.model.quant} context={m.model.context} />
         <div className="flex shrink-0 items-center gap-6">
           <TpsRibbon history={m.tpsHistory} lastTps={m.lastTps} generating={m.generating} />
-          <ContextSlot prompt={m.lastRun.prompt} reply={m.lastRun.reply} limit={m.model.context} />
           <PowerSwitch llm={m.llm} load={m.load} unload={m.unload} />
+          <ContextSlot prompt={m.lastRun.prompt} reply={m.lastRun.reply} limit={m.model.context} />
         </div>
       </div>
     </WarmTooltipGroup>

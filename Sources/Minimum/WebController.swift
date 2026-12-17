@@ -126,6 +126,27 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
 
     // MARK: - Native → JS
 
+    /// Download from a code block: a save sheet on the window, starting in Downloads with the block's file name.
+    private func saveFile(id: String, name: String, content: String) {
+        guard let window = webView.window else { emit("saved", ["id": id, "ok": false]); return }
+        var clean = (name as NSString).lastPathComponent.replacingOccurrences(of: ":", with: "-")
+        if clean.isEmpty || clean.hasPrefix(".") { clean = "snippet.txt" }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = clean
+        panel.canCreateDirectories = true
+        panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        panel.beginSheetModal(for: window) { [weak self] result in
+            guard result == .OK, let url = panel.url else { self?.emit("saved", ["id": id, "ok": false]); return }
+            do {
+                try content.write(to: url, atomically: true, encoding: .utf8)
+                self?.emit("saved", ["id": id, "ok": true])
+            } catch {
+                FileHandle.standardError.write("save failed: \(error.localizedDescription)\n".data(using: .utf8)!)
+                self?.emit("saved", ["id": id, "ok": false])
+            }
+        }
+    }
+
     private func emit(_ type: String, _ payload: [String: Any]) {
         var msg = payload
         msg["type"] = type
@@ -147,6 +168,8 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             if let w = webView.window, let e = lastMouseDown, e.window === w, NSEvent.pressedMouseButtons & 1 == 1 {
                 w.performDrag(with: e)
             }
+        case "saveFile":
+            saveFile(id: body["id"] as? String ?? "", name: body["name"] as? String ?? "", content: body["content"] as? String ?? "")
         case "zoom":
             webView.window?.performZoom(nil)
         case "jslog":

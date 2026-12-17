@@ -13,7 +13,7 @@ LLM=DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic.Q4_K_S.gguf
 STT=ggml-base.en-q5_1.bin
 
 # Replacing the bundle under a running app crashes it. Ask for a quit first.
-if [ "${FORCE:-0}" != 1 ] && pgrep -f "/dist/Minimum\.app/Contents/MacOS/Minimum" >/dev/null 2>&1; then
+if [ "${FORCE:-0}" != 1 ] && pgrep -f "dist/Minimum\.app/Contents/MacOS/Minimum" >/dev/null 2>&1; then
     echo "Quit Minimum first (or run with FORCE=1)." >&2
     exit 1
 fi

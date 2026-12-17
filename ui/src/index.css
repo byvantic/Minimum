@@ -85,6 +85,8 @@ button:focus-visible, [role="switch"]:focus-visible, [role="slider"]:focus-visib
 .md li > ul, .md li > ol { margin-top: 4px; }
 .md code { font-family: var(--font-code); font-size: 0.86em; background: rgb(0 0 0 / 0.045); border: 1px solid var(--color-line); padding: 0.12em 0.4em; border-radius: 6px; }
 .md pre { background: #F1F1F3; border: 1px solid var(--color-line); border-radius: 12px; padding: 12px 16px; overflow-x: auto; }
+.md .code-block { background: #F1F1F3; border: 1px solid var(--color-line); border-radius: 12px; overflow: hidden; }
+.md .code-block pre { background: none; border: 0; border-radius: 0; margin: 0; }
 .md pre code { font-family: var(--font-code); background: none; border: 0; padding: 0; font-size: 0.84em; line-height: 1.6; }
 .md blockquote { border-left: 2px solid rgb(0 0 0 / 0.15); padding-left: 1em; color: var(--color-dim); }
 .md table { border-collapse: collapse; font-size: 0.92em; }
