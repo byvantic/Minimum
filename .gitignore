@@ -1,18 +1,77 @@
-# Models (downloaded by the app on first launch)
-*.gguf
-*.bin
-# Vendored engines (built by scripts/build-engines.sh)
-Vendor/
-# Build output (dist is a symlink to ~/Library/Developer/Minimum/dist, so the directory pattern alone does not match it)
-.build/
-dist
-dist/
-dist.nosync/
-ui/dist/
-ui/node_modules/
-# Local
+# macOS and iCloud Drive
 .DS_Store
-.claude/settings.local.json
-.remember/
+._*
+.AppleDouble
+.Spotlight-V100
+.Trashes
+*.icloud
+
+# Models (the app downloads them at runtime into ~/Library/Application Support/Minimum/Models)
+*.gguf
+*.part
+ggml-*.bin
+Minimum Voice.bin
+
+# Engines (fetched and built by scripts/build-engines.sh)
+/Vendor/
+
+# Swift Package Manager and Xcode
+/.build/
+/.swiftpm/
+/Packages/
+xcuserdata/
+DerivedData/
+*.xcodeproj/
+*.xcarchive/
+
+# Build and release output. dist is a symlink to ~/Library/Developer/Minimum/dist, so no trailing slash.
+# appcast.xml is committed on purpose (scripts/release.sh copies it here for real releases only).
+/dist
+*.app/
+*.zip
+*.sha256
+*.dmg
+
+# Signing material and notarisation output (keys stay in the keychain; never commit an export)
+*.p12
+*.p8
+*.pem
+*.key
+*.cer
+*.certSigningRequest
+*.mobileprovision
+*.provisionprofile
+*_private_key*
+notarization*.json
+notary*.json
+
+# Interface (npm, Vite, TypeScript)
+node_modules/
+/ui/dist/
+/ui/dist-ssr/
+/ui/.vite/
+/ui/coverage/
+*.tsbuildinfo
+vite.config.*.timestamp-*
+*.local
+*.log
+npm-debug.log*
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Secrets
+.env
+.env.*
 *.env
-.env*
+!.env.example
+
+# Assistant tooling (local only)
+.claude/
+.remember/
+CLAUDE.local.md
+.mcp.json

@@ -77,7 +77,6 @@ export function onNative(l: Listener) {
   return () => { listeners.delete(l) }
 }
 
-export const isNative = () => !!window.webkit?.messageHandlers?.minimum
 
 export function send(c: Command) {
   const h = window.webkit?.messageHandlers?.minimum

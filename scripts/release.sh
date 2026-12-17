@@ -5,8 +5,9 @@
 #
 # 1. Sets the version in Resources/Info.plist (the build number goes up by one).
 # 2. Builds dist/Minimum.app (scripts/build-app.sh).
-# 3. Signs it with the Apple Development certificate on the Mac Studio, in a Terminal window there,
-#    and brings it back. Run on the Studio itself, it signs locally. SIGN_ID=- signs ad hoc (testing).
+# 3. Signs it with SIGN_ID (a codesigning identity; "-", the default, signs ad hoc for testing). If the
+#    identity is not in this Mac's keychain and SIGN_HOST names an ssh host that has it, the app is
+#    signed there in a visible Terminal window and brought back.
 # 4. Zips it, signs the zip with the Sparkle update key (keychain account "minimum"), writes the
 #    SHA-256 the installer checks, and writes appcast.xml (the update feed); for a real GitHub release
 #    it is also copied to the repo root, where installed copies read it.
@@ -14,15 +15,20 @@
 # Output: ~/Library/Developer/Minimum/releases/v<version>/ and appcast.xml.
 # RELEASE_BASE (default https://github.com/vanticstudio/minimum) is where the zip will be downloaded
 # from: http://127.0.0.1:8765 for a local test (scripts/serve-local.sh).
+#
+# SIGN_ID and SIGN_HOST can live in scripts/release.local (not committed), for example:
+#   SIGN_ID="<certificate SHA-1 or name>"
+#   SIGN_HOST="<ssh host>"
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
+[ -f scripts/release.local ] && . scripts/release.local
 
 VERSION="${1:?usage: scripts/release.sh <version, e.g. 1.0.1>}"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Version must look like 1.0.1" >&2; exit 1; }
 BASE="${RELEASE_BASE:-https://github.com/vanticstudio/minimum}"
-STUDIO_ID="7EB175A71F8CFFA12E5C394CC150077FE3E9BC08"     # Apple Development: JAKE VOLKANOVSKI (team 242FM6SW3B)
-SIGN_ID="${SIGN_ID:-$STUDIO_ID}"
+SIGN_ID="${SIGN_ID:--}"
+SIGN_HOST="${SIGN_HOST:-}"
 BIN=.build/artifacts/sparkle/Sparkle/bin
 OUT="$HOME/Library/Developer/Minimum/releases/v$VERSION"
 PLIST=Resources/Info.plist
@@ -40,28 +46,30 @@ APP="$OUT/Minimum.app"
 echo "› sign"
 if [ "$SIGN_ID" = "-" ] || security find-identity -v -p codesigning | grep -q "$SIGN_ID"; then
     scripts/sign-app.sh "$APP" "$SIGN_ID"
+elif [ -z "$SIGN_HOST" ]; then
+    echo "Signing identity $SIGN_ID is not in this keychain. Set SIGN_HOST to sign on another Mac." >&2; exit 1
 else
-    # The certificate lives on the Studio. Sign there in a visible Terminal window (its keychain is
+    # The certificate lives on another Mac. Sign there in a visible Terminal window (its keychain is
     # unlocked in the logged-in session), then bring the app back and check the signature here.
     R="Library/Developer/MinimumSign"
-    ssh studio "rm -rf ~/$R && mkdir -p ~/$R"
-    rsync -a "$APP/" "studio:$R/Minimum.app/"
-    scp -q scripts/sign-app.sh Resources/Minimum.entitlements "studio:$R/"
-    ssh studio "cat > ~/$R/run.sh" <<EOF
+    ssh "$SIGN_HOST" "rm -rf ~/$R && mkdir -p ~/$R"
+    rsync -a "$APP/" "$SIGN_HOST:$R/Minimum.app/"
+    scp -q scripts/sign-app.sh Resources/Minimum.entitlements "$SIGN_HOST:$R/"
+    ssh "$SIGN_HOST" "cat > ~/$R/run.sh" <<EOF
 #!/bin/bash
 cd "\$HOME/$R"
 exec > >(tee sign.log) 2>&1
-echo "› Minimum $VERSION: signing with Apple Development: JAKE VOLKANOVSKI (team 242FM6SW3B)"
+echo "› Minimum $VERSION: signing"
 xattr -cr Minimum.app
 if ./sign-app.sh Minimum.app "$SIGN_ID"; then echo "✓ signed. This window can be closed."; touch done.ok
 else echo "✗ signing failed"; touch done.fail; fi
 EOF
-    ssh studio "chmod +x ~/$R/run.sh ~/$R/sign-app.sh && osascript -e 'tell application \"Terminal\" to do script \"\$HOME/$R/run.sh\"' >/dev/null"
-    for _ in $(seq 1 120); do ssh studio "test -e ~/$R/done.ok -o -e ~/$R/done.fail" && break; sleep 2; done
-    ssh studio "cat ~/$R/sign.log; test -f ~/$R/done.ok" || { echo "Signing on the Studio failed." >&2; exit 1; }
+    ssh "$SIGN_HOST" "chmod +x ~/$R/run.sh ~/$R/sign-app.sh && osascript -e 'tell application \"Terminal\" to do script \"\$HOME/$R/run.sh\"' >/dev/null"
+    for _ in $(seq 1 120); do ssh "$SIGN_HOST" "test -e ~/$R/done.ok -o -e ~/$R/done.fail" && break; sleep 2; done
+    ssh "$SIGN_HOST" "cat ~/$R/sign.log; test -f ~/$R/done.ok" || { echo "Signing on $SIGN_HOST failed." >&2; exit 1; }
     rm -rf "$APP"
-    rsync -a "studio:$R/Minimum.app/" "$APP/"
-    ssh studio "rm -rf ~/$R"
+    rsync -a "$SIGN_HOST:$R/Minimum.app/" "$APP/"
+    ssh "$SIGN_HOST" "rm -rf ~/$R"
 fi
 codesign --verify --deep --strict "$APP"
 codesign -dvv "$APP" 2>&1 | grep -E "^Authority=Apple|^TeamIdentifier" || true

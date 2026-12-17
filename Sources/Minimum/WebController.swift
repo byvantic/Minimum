@@ -260,6 +260,9 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             generate(body)
         case "title":
             title(body)
+        case "saveFile":
+            saveFile(id: body["id"] as? String ?? "", name: body["name"] as? String ?? "",
+                     content: body["content"] as? String ?? "")
         case "micStart":
             micToken += 1
             let token = micToken
