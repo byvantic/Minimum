@@ -1,11 +1,11 @@
 #!/bin/bash
 # Removes Minimum, its downloaded model and its settings.
 #
-#   curl -fsSL https://raw.githubusercontent.com/vanticstudio/minimum/main/uninstall.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/byvantic/Minimum/main/uninstall.sh | bash
 #
 # Your conversations are kept unless you add --all:
 #
-#   curl -fsSL https://raw.githubusercontent.com/vanticstudio/minimum/main/uninstall.sh | bash -s -- --all
+#   curl -fsSL https://raw.githubusercontent.com/byvantic/Minimum/main/uninstall.sh | bash -s -- --all
 set -euo pipefail
 
 ID="au.com.vantic.minimum"

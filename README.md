@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/vanticstudio/minimum/releases/latest"><img src="https://img.shields.io/github/v/release/vanticstudio/minimum?style=flat-square&color=1C1C1E&label=version" alt="Latest version"></a>
+  <a href="https://github.com/byvantic/Minimum/releases/latest"><img src="https://img.shields.io/github/v/release/byvantic/Minimum?style=flat-square&color=1C1C1E&label=version" alt="Latest version"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-1C1C1E?style=flat-square" alt="macOS 14 or newer">
   <img src="https://img.shields.io/badge/Apple%20silicon-M1%20or%20newer-1C1C1E?style=flat-square" alt="Apple silicon, M1 or newer">
   <img src="https://img.shields.io/badge/memory-8%20GB%2B-1C1C1E?style=flat-square" alt="8 GB of unified memory or more">
@@ -46,7 +46,7 @@
 Open **Terminal** (press <kbd>⌘</kbd> <kbd>Space</kbd>, type *Terminal*, press <kbd>Return</kbd>) and paste:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/vanticstudio/minimum/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/byvantic/Minimum/main/install.sh | bash
 ```
 
 That's it. The installer:
@@ -62,7 +62,7 @@ Run the same command again at any time to reinstall or get the newest version.
 <summary><b>Rather download it yourself?</b></summary>
 <br>
 
-Download **Minimum.zip** from the [latest release](https://github.com/vanticstudio/minimum/releases/latest),
+Download **Minimum.zip** from the [latest release](https://github.com/byvantic/Minimum/releases/latest),
 open it, and drag **Minimum** into Applications. If macOS says it can't check the app, open
 **System Settings → Privacy & Security**, scroll down, and choose **Open Anyway**. You only need to do
 that once.
@@ -212,13 +212,13 @@ Drag **Minimum** from Applications to the Bin. To remove the model and settings 
 model in Settings first, or run:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/vanticstudio/minimum/main/uninstall.sh | bash
+curl -fsSL https://raw.githubusercontent.com/byvantic/Minimum/main/uninstall.sh | bash
 ```
 
 Your conversations are kept unless you add `--all`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/vanticstudio/minimum/main/uninstall.sh | bash -s -- --all
+curl -fsSL https://raw.githubusercontent.com/byvantic/Minimum/main/uninstall.sh | bash -s -- --all
 ```
 
 <br>
@@ -271,7 +271,7 @@ for exactly which one, who made it and its licence.
 <details>
 <summary><b>How do I report a problem?</b></summary>
 <br>
-<a href="https://github.com/vanticstudio/minimum/issues/new">Open an issue</a> with your Mac's chip, memory,
+<a href="https://github.com/byvantic/Minimum/issues/new">Open an issue</a> with your Mac's chip, memory,
 macOS version and what happened. Please don't paste private conversations.
 </details>
 
@@ -282,7 +282,7 @@ macOS version and what happened. Please don't paste private conversations.
 You need a Mac with Apple silicon, **Xcode** (with its command line tools), **CMake** and **Node.js**.
 
 ```sh
-git clone https://github.com/vanticstudio/minimum.git
+git clone https://github.com/byvantic/Minimum.git
 cd minimum
 scripts/build-engines.sh   # fetches and builds llama.cpp and whisper.cpp, pinned versions
 scripts/build-app.sh       # builds the interface and the app

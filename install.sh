@@ -1,7 +1,7 @@
 #!/bin/bash
 # Installs Minimum in your Applications folder.
 #
-#   curl -fsSL https://raw.githubusercontent.com/vanticstudio/minimum/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/byvantic/Minimum/main/install.sh | bash
 #
 # It downloads the latest release, checks it against its published SHA-256 and its code signature,
 # installs Minimum.app in /Applications (or ~/Applications when this account can't write there),
@@ -9,7 +9,7 @@
 # it to the Bin like any other app. The model itself is downloaded by the app on first launch.
 set -euo pipefail
 
-BASE="${MINIMUM_BASE_URL:-https://github.com/vanticstudio/minimum}"
+BASE="${MINIMUM_BASE_URL:-https://github.com/byvantic/Minimum}"
 ID="au.com.vantic.minimum"
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 if [ -w /Applications ]; then APPS=/Applications; else APPS="$HOME/Applications"; mkdir -p "$APPS"; fi

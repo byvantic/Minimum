@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Minimum</title>
+    <item>
+      <title>Minimum 1.0.0</title>
+      <pubDate>Thu, 17 Dec 2026 15:21:47 +0000</pubDate>
+      <sparkle:version>4</sparkle:version>
+      <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/byvantic/Minimum/releases/download/v1.0.0/Minimum.zip" type="application/octet-stream" sparkle:edSignature="Jz9o5V6S6GIUCVArzzRHbdfkxE2ww+eYCtlDPfB6e1xdKNRCeTp/UjdPJutwADRZ3YFZfY5bpXO4RLDf0hmCDg==" length="6053644" />
+    </item>
+  </channel>
+</rss>

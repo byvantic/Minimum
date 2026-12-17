@@ -13,7 +13,7 @@
 #    it is also copied to the repo root, where installed copies read it.
 #
 # Output: ~/Library/Developer/Minimum/releases/v<version>/ and appcast.xml.
-# RELEASE_BASE (default https://github.com/vanticstudio/minimum) is where the zip will be downloaded
+# RELEASE_BASE (default https://github.com/byvantic/Minimum) is where the zip will be downloaded
 # from: http://127.0.0.1:8765 for a local test (scripts/serve-local.sh).
 #
 # SIGN_ID and SIGN_HOST can live in scripts/release.local (not committed), for example:
@@ -26,7 +26,7 @@ ROOT="$PWD"
 
 VERSION="${1:?usage: scripts/release.sh <version, e.g. 1.0.1>}"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Version must look like 1.0.1" >&2; exit 1; }
-BASE="${RELEASE_BASE:-https://github.com/vanticstudio/minimum}"
+BASE="${RELEASE_BASE:-https://github.com/byvantic/Minimum}"
 SIGN_ID="${SIGN_ID:--}"
 SIGN_HOST="${SIGN_HOST:-}"
 BIN=.build/artifacts/sparkle/Sparkle/bin
@@ -100,7 +100,7 @@ cat > "$OUT/appcast.xml" <<EOF
 EOF
 # Only a real release (served from GitHub) becomes the feed every installed copy reads; a local test
 # release keeps its feed next to its zip, for scripts/serve-local.sh.
-if [ "$BASE" = "https://github.com/vanticstudio/minimum" ]; then cp "$OUT/appcast.xml" appcast.xml; fi
+if [ "$BASE" = "https://github.com/byvantic/Minimum" ]; then cp "$OUT/appcast.xml" appcast.xml; fi
 rm -rf "$APP"
 ls -lh "$OUT"
 echo "✓ Minimum $VERSION (build $BUILD) is ready in $OUT"
