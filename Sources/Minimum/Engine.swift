@@ -9,7 +9,7 @@ final class Engine {
 
     static let modelFile = "DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic.Q4_K_S.gguf"
     static let speechFile = "ggml-base.en-q5_1.bin"
-    static let modelName = "DeepSeek V4 Pro · Qwen3.5 4B"
+    static let modelName = "Minimum One"
     static let quant = "Q4_K_S"
 
     private let llmQueue = DispatchQueue(label: "minimum.llm", qos: .userInitiated)

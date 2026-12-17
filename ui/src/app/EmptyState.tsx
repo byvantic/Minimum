@@ -20,7 +20,7 @@ export function EmptyState({ m, onPick }: { m: Minimum; onPick: (p: string) => v
       <motion.h1 initial={{ opacity: 0, y: 8, filter: 'blur(8px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
         transition={{ duration: 0.7, ease }}
         className="mt-8 font-display text-[40px] leading-[44px] tracking-[-0.03em] text-text">
-        Say less. <span className="text-faint">Get more.</span>
+        Ask anything. <span className="text-faint">Keep everything.</span>
       </motion.h1>
       <p className="mt-3 text-[14px] leading-5 text-dim">
         {ready ? 'Private, on-device, and quick. Nothing leaves this Mac.' : 'Load the model to begin. Everything runs on this Mac.'}
