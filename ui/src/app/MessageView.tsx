@@ -32,7 +32,6 @@ function AssistantView({ msg }: { msg: Message }) {
   const [copied, setCopied] = useState(false)
   const thoughtFor = msg.thinkEndedAt && msg.startedAt ? (msg.thinkEndedAt - msg.startedAt) / 1000 : undefined
   const waiting = msg.streaming && !msg.content
-  const steps = thinking ? thinking.split(/\n{2,}/).map((s) => s.trim()).filter(Boolean).map((s) => s.replace(/[#*`_>]/g, '').slice(0, 220)) : []
   const status = msg.error ? 'failed' : msg.stats?.stopReason === 1 ? 'cancelled' : msg.stats ? 'done' : 'running'
 
   return (
@@ -49,13 +48,8 @@ function AssistantView({ msg }: { msg: Message }) {
             <LatticeLoader label="Thinking" status="working" pattern="ripple" grid={3} shape="round"
               color={INK} cellSize={4} gap={2} fontSize={13.5} glow={false} showTimer />
           ) : (
-            <ThoughtLine working={false} elapsed={thoughtFor} steps={steps} glyph="dot" color="#48484C" glyphColor={INK}
-              fontSize={13.5} collapsible collapseOnSettle />
-          )}
-          {thinkingOpen && (
-            <div className="md md-thinking selectable mt-2 max-h-40 overflow-hidden border-l border-line-2 pl-4 [mask-image:linear-gradient(to_bottom,transparent,black_40%)]">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{thinking.slice(-900)}</ReactMarkdown>
-            </div>
+            <ThoughtLine working={false} elapsed={thoughtFor} glyph="dot" color="#48484C" glyphColor={INK}
+              fontSize={13.5} collapsible={false} />
           )}
         </div>
       )}

@@ -110,7 +110,7 @@ int32_t mm_context_size(void) {
 void mm_request_stop(void) { g_stop = true; }
 
 int32_t mm_generate(const char * const * roles, const char * const * contents, int32_t n_messages,
-                    float temperature, int32_t max_tokens,
+                    float temperature, int32_t max_tokens, int32_t think_budget,
                     mm_piece_cb on_piece, void * user, mm_stats * out) {
     mm_stats stats{};
     std::lock_guard<std::mutex> lock(g_llm_mutex);
@@ -135,6 +135,11 @@ int32_t mm_generate(const char * const * roles, const char * const * contents, i
     }
     if (len < 0) { stats.stop_reason = -1; if (out) *out = stats; return -2; }
     std::string prompt(buf.data(), (size_t)len);
+
+    // Instant: pre-close the think block, the same way Qwen's own enable_thinking=false does.
+    const size_t tail_from = prompt.size() > 32 ? prompt.size() - 32 : 0;
+    const bool template_opens_think = prompt.find("<think>", tail_from) != std::string::npos;
+    if (think_budget <= 0) prompt += template_opens_think ? "\n</think>\n\n" : "<think>\n\n</think>\n\n";
 
     // ---- tokenize ----
     int n_prompt = -llama_tokenize(vocab, prompt.c_str(), (int32_t)prompt.size(), nullptr, 0, true, true);
@@ -185,6 +190,14 @@ int32_t mm_generate(const char * const * roles, const char * const * contents, i
     }
 
     // ---- decode ----
+    // Thinking budget: a small reasoning model can deliberate in circles. Once it has thought for
+    // THINK_BUDGET tokens without closing </think>, we write the close ourselves and make it answer.
+    const int THINK_BUDGET = think_budget;
+    const bool prompt_opens_think = think_budget > 0 && template_opens_think;
+    std::string gen;          // everything generated so far, for think tracking
+    int think_tokens = 0;
+    bool think_closed = think_budget <= 0;
+
     auto t1 = clock_type::now();
     std::string pending;
     llama_pos pos = n_prompt;
@@ -216,6 +229,36 @@ int32_t mm_generate(const char * const * roles, const char * const * contents, i
         llama_batch_ext_set_output_logits(batch, idx, true);
         ++pos;
         if (llama_process(g_ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) { stats.stop_reason = -1; break; }
+
+        // ---- thinking budget ----
+        if (!think_closed) {
+            if (n > 0) gen.append(piece, (size_t)n);
+            if (gen.find("</think>") != std::string::npos) {
+                think_closed = true;
+            } else if (prompt_opens_think || gen.find("<think>") != std::string::npos) {
+                if (++think_tokens >= THINK_BUDGET) {
+                    think_closed = true;
+                    const std::string close = "\n\nThat's enough thinking; I'll answer now.\n</think>\n\n";
+                    int nc = -llama_tokenize(vocab, close.c_str(), (int32_t)close.size(), nullptr, 0, false, true);
+                    std::vector<llama_token> ct((size_t)nc);
+                    llama_tokenize(vocab, close.c_str(), (int32_t)close.size(), ct.data(), nc, false, true);
+                    if (pos + nc >= n_ctx - 1) { stats.stop_reason = 3; break; }
+                    llama_batch_ext_clear(batch);
+                    for (int i = 0; i < nc; ++i) {
+                        int j = llama_batch_ext_add_token(batch, 0, ct[(size_t)i]);
+                        llama_batch_ext_set_pos(batch, j, &pos);
+                        if (i == nc - 1) llama_batch_ext_set_output_logits(batch, j, true);
+                        ++pos;
+                        llama_sampler_accept(smpl, ct[(size_t)i]);
+                    }
+                    if (llama_process(g_ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) { stats.stop_reason = -1; break; }
+                    // Flush anything half-emitted, then show the close so the UI ends the thinking state.
+                    pending.append(close);
+                    if (on_piece) { on_piece(pending.data(), (int32_t)pending.size(), stats.generated_tokens, ms_since(t1), user); }
+                    pending.clear();
+                }
+            }
+        }
     }
     if (!pending.empty() && on_piece) on_piece(pending.data(), (int32_t)pending.size(), stats.generated_tokens, ms_since(t1), user);
     stats.generate_ms = ms_since(t1);

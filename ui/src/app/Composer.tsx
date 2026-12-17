@@ -2,9 +2,10 @@ import { useRef } from 'react'
 import PromptBar from '@/components/PromptBar'
 import VoicePill from '@/components/VoicePill'
 import type { Minimum } from './useMinimum'
+import type { ThinkingLevel } from '@/lib/bridge'
 
 const INK = '#1C1C1E'
-const TEMPS: Record<string, number> = { Precise: 0.3, Balanced: 0.7, Creative: 1.0 }
+const LEVELS: Record<string, ThinkingLevel> = { Instant: 'instant', Balanced: 'balanced', Ultra: 'ultra' }
 
 /** The React Bits PromptBar, with a VoicePill driven by the native microphone and whisper. */
 export function Composer({ m }: { m: Minimum }) {
@@ -17,7 +18,7 @@ export function Composer({ m }: { m: Minimum }) {
       background="#ffffff" color={INK} menuBackground="#ffffff" sparkColor="#6b6b70" sparkBoost={0}
       placeholder={ready ? 'Ask anything' : m.llm === 'loading' ? 'Loading the model…' : 'Load the model to start'}
       models={[]}
-      efforts={['Precise', 'Balanced', 'Creative']} defaultEffort="Balanced"
+      efforts={['Instant', 'Balanced', 'Ultra']} defaultEffort="Balanced"
       onEffortChange={(e) => { effort.current = e }}
       sources={[]}
       commands={[
@@ -29,7 +30,7 @@ export function Composer({ m }: { m: Minimum }) {
       busy={m.generating}
       onSend={(text) => {
         if (!ready) { m.notify('Load the model first.'); return }
-        m.ask(text, TEMPS[effort.current] ?? 0.7)
+        m.ask(text, LEVELS[effort.current] ?? 'balanced')
       }}
       onStop={m.stop}
       insert={m.transcript}

@@ -48,7 +48,9 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             webView.evaluateJavaScript("window.__minimumTest.load()")
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
-            webView.evaluateJavaScript("window.__minimumTest.ask(\(json)[0])")
+            let level = CommandLine.arguments.firstIndex(of: "--level").flatMap { j in
+                j + 1 < CommandLine.arguments.count ? CommandLine.arguments[j + 1] : nil } ?? "balanced"
+            webView.evaluateJavaScript("window.__minimumTest.ask(\(json)[0], '\(level == "instant" || level == "ultra" ? level : "balanced")')")
         }
     }
 
@@ -145,7 +147,10 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             return (r, c)
         }
         let messages = [(role: "system", content: SystemPrompt.text())] + turns
-        let temperature = Float((body["temperature"] as? Double) ?? 0.7)
+        // Thinking level from the prompt bar. Instant skips thinking; Ultra may think four times longer.
+        let level = (body["thinking"] as? String) ?? "balanced"
+        let thinkBudget = level == "instant" ? 0 : level == "ultra" ? 4096 : 1024
+        let temperature: Float = level == "instant" ? 0.7 : 0.6
         activeRequest = id
 
         // Pieces are coalesced and flushed ~30 times a second so the UI stays smooth.
@@ -162,7 +167,7 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         }
         timer.resume()
 
-        engine.generate(messages: messages, temperature: temperature, maxTokens: 8192, onPiece: { piece, n, ms in
+        engine.generate(messages: messages, temperature: temperature, maxTokens: 8192, thinkBudget: thinkBudget, onPiece: { piece, n, ms in
             buffer.append(piece, tokens: n, ms: ms)
         }, completion: { [weak self] result in
             DispatchQueue.main.async {

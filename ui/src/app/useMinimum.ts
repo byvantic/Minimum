@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { onNative, send, type LlmState } from '@/lib/bridge'
+import { onNative, send, type LlmState, type ThinkingLevel } from '@/lib/bridge'
 
 export type Stats = { promptTokens: number; tokens: number; tps: number; seconds: number; promptMs: number; stopReason: number }
 export type Message = {
@@ -140,7 +140,7 @@ export function useMinimum() {
   const unload = useCallback(() => send({ cmd: 'unload' }), [])
   const stop = useCallback(() => send({ cmd: 'stop' }), [])
 
-  const ask = useCallback((text: string, temperature = 0.7) => {
+  const ask = useCallback((text: string, thinking: ThinkingLevel = 'balanced') => {
     const trimmed = text.trim()
     if (!trimmed || activeId.current) return
     const user: Message = { id: uid(), role: 'user', content: trimmed }
@@ -150,7 +150,7 @@ export function useMinimum() {
     const history = [...messagesRef.current, user]
       .filter((m) => !m.error && (m.role === 'user' || m.content))
       .map((m) => ({ role: m.role, content: m.role === 'assistant' ? splitThinking(m.content).answer : m.content }))
-    send({ cmd: 'generate', id: reply.id, temperature, messages: history })
+    send({ cmd: 'generate', id: reply.id, thinking, messages: history })
     setMessages((ms) => [...ms, user, reply])
   }, [])
 

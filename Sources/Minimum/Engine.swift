@@ -110,7 +110,7 @@ final class Engine {
         init(_ f: @escaping (String, Int, Double) -> Void) { onPiece = f }
     }
 
-    func generate(messages: [(role: String, content: String)], temperature: Float, maxTokens: Int,
+    func generate(messages: [(role: String, content: String)], temperature: Float, maxTokens: Int, thinkBudget: Int = 1024,
                   onPiece: @escaping (_ text: String, _ tokens: Int, _ decodeMs: Double) -> Void,
                   completion: @escaping (Result<Stats, Error>) -> Void) {
         llmQueue.async {
@@ -134,7 +134,7 @@ final class Engine {
             let rc = rolePtrs.withUnsafeMutableBufferPointer { rp in
                 contentPtrs.withUnsafeMutableBufferPointer { cp in
                     mm_generate(rp.baseAddress, cp.baseAddress, Int32(messages.count),
-                                temperature, Int32(maxTokens),
+                                temperature, Int32(maxTokens), Int32(thinkBudget),
                                 { piece, len, n, ms, user in
                                     guard let piece, let user else { return }
                                     let s = String(decoding: Data(bytes: piece, count: Int(len)), as: UTF8.self)

@@ -4,6 +4,8 @@
 
 export type LlmState = 'unloaded' | 'loading' | 'loaded' | 'unloading'
 
+export type ThinkingLevel = 'instant' | 'balanced' | 'ultra'
+
 export type NativeEvent =
   | { type: 'hello'; llm: LlmState; model: string; quant: string; modelBytes: number; context: number }
   | { type: 'state'; llm: LlmState }
@@ -22,7 +24,7 @@ export type Command =
   | { cmd: 'load' }
   | { cmd: 'unload' }
   | { cmd: 'stop' }
-  | { cmd: 'generate'; id: string; messages: { role: string; content: string }[]; temperature: number }
+  | { cmd: 'generate'; id: string; messages: { role: string; content: string }[]; thinking: ThinkingLevel }
   | { cmd: 'micStart' }
   | { cmd: 'micStop' }
   | { cmd: 'micCancel' }

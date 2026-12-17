@@ -29,8 +29,9 @@ bool    mm_is_loaded(void);
 int32_t mm_context_size(void);
 
 // Generates an assistant turn for the given conversation. Blocks until finished.
+// think_budget: 0 = no thinking (Instant), N > 0 = close the think block after N thinking tokens.
 int32_t mm_generate(const char * const * roles, const char * const * contents, int32_t n_messages,
-                    float temperature, int32_t max_tokens,
+                    float temperature, int32_t max_tokens, int32_t think_budget,
                     mm_piece_cb on_piece, void * user, mm_stats * out_stats);
 // Asks a running mm_generate to stop at the next token. Safe from any thread.
 void    mm_request_stop(void);
