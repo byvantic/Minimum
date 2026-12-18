@@ -100,7 +100,7 @@ export function SetupScreen({ setup, onDone }: Props) {
           className="mt-3 max-w-[460px] text-balance text-[15px] leading-6 text-dim">
           {custom
             ? <>You chose {model}, so Minimum needs it first. It's a one-time download of {gb(total)}.</>
-            : sized ? <>Minimum runs on this Mac, so it needs a model first. Pick a size: it's a one-time download.</>
+            : sized ? <>Minimum runs on this Mac, so it needs a model first. Pick a size: it's a one-time download, and you can add more sizes later in Settings.</>
             : <>Minimum runs on this Mac, so it needs {model} first. It's a one-time download of {gb(total)}.</>}
           {' '}After that, your conversations stay on this Mac.
         </motion.p>

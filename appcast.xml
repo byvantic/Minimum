@@ -3,12 +3,12 @@
   <channel>
     <title>Minimum</title>
     <item>
-      <title>Minimum 1.2.0</title>
-      <pubDate>Fri, 18 Dec 2026 03:05:08 +0000</pubDate>
-      <sparkle:version>6</sparkle:version>
-      <sparkle:shortVersionString>1.2.0</sparkle:shortVersionString>
+      <title>Minimum 1.2.1</title>
+      <pubDate>Fri, 18 Dec 2026 03:39:27 +0000</pubDate>
+      <sparkle:version>7</sparkle:version>
+      <sparkle:shortVersionString>1.2.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/byvantic/Minimum/releases/download/v1.2.0/Minimum.zip" type="application/octet-stream" sparkle:edSignature="Po9LTs8/5BnbnbkTJSCNqKOUD+UvLJ8adV+alx0vKU3jpOpTJkLHm64XZFp6sHZVXOJkuMGdthFZv+PkjFmwCQ==" length="6260905" />
+      <enclosure url="https://github.com/byvantic/Minimum/releases/download/v1.2.1/Minimum.zip" type="application/octet-stream" sparkle:edSignature="/XnLxFBkGBtx9xxYnexlnI4Qasv+aFJ1htZhq6qjZ1UopqAjjanVgBogBgWV594Us2FbZax7nD8xHN/dJTWYAw==" length="6277312" />
     </item>
   </channel>
 </rss>

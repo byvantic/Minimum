@@ -58,6 +58,37 @@ type Props = {
   problem: string | null
 }
 
+/** What happens to the model in use when another size is chosen. */
+type Way = 'replace' | 'keep' | 'fetch'
+
+function wayLabel(w: Way, downloaded: boolean, current: string) {
+  if (w === 'fetch') return 'Download only, switch later'
+  if (w === 'keep') return downloaded ? `Switch, and keep ${current}` : `Download and switch, keep ${current}`
+  return downloaded ? `Switch, and delete ${current}` : `Download and switch, delete ${current}`
+}
+
+function wayDetail(w: Way, to: string, downloaded: boolean, current: string) {
+  if (w === 'fetch') return `${to} downloads beside ${current}, which stays in use. Then you can switch to it any time without waiting.`
+  if (w === 'keep') return downloaded
+    ? `Switches straight away. ${current} stays downloaded, so you can switch back without waiting.`
+    : `Downloads ${to} while ${current} keeps working, then switches. ${current} stays downloaded.`
+  return downloaded
+    ? `Switches straight away, then deletes ${current} to free its space.`
+    : `Downloads ${to} while ${current} keeps working, then switches and deletes ${current}.`
+}
+
+function WayRow({ on, label, onPick }: { on: boolean; label: string; onPick: () => void }) {
+  return (
+    <button type="button" role="radio" aria-checked={on} onClick={onPick}
+      className={`flex w-full items-center gap-3 rounded-[10px] px-3 py-1.5 text-left text-[13px] leading-5 transition-colors ${on ? 'bg-[rgba(28,28,30,0.07)] text-text' : 'text-dim hover:bg-[rgba(28,28,30,0.04)]'}`}>
+      <span aria-hidden className={`grid size-3.5 shrink-0 place-items-center rounded-full shadow-[inset_0_0_0_1.5px_rgba(28,28,30,0.35)] ${on ? 'shadow-[inset_0_0_0_1.5px_#1C1C1E]' : ''}`}>
+        {on && <span className="size-1.5 rounded-full bg-text" />}
+      </span>
+      {label}
+    </button>
+  )
+}
+
 /** Switching the model: the new one downloads while the old one keeps working; Cancel keeps what has arrived. */
 function SwitchProgress({ s, current }: { s: SwitchState; current: string }) {
   const pct = s.total ? Math.min(100, ((s.done ?? 0) / s.total) * 100) : 0
@@ -86,7 +117,9 @@ function SwitchProgress({ s, current }: { s: SwitchState; current: string }) {
         )}
       </div>
       <p className="mt-1 text-[12px] leading-[18px] text-faint">
-        {current} keeps working until {s.name} is ready. Then {current} is replaced and deleted.
+        {s.mode === 'fetch' ? `${current} stays in use. ${s.name} will be ready to switch to.`
+          : s.mode === 'keep' ? `${current} keeps working until ${s.name} is ready, and stays downloaded.`
+          : `${current} keeps working until ${s.name} is ready. Then ${current} is replaced and deleted.`}
       </p>
     </div>
   )
@@ -98,6 +131,7 @@ export function SettingsPanel({ onClose, modelName, modelSwitch, problem }: Prop
   const [checking, setChecking] = useState(false)
   const [open, setOpen] = useState<'none' | 'find' | 'sizes'>('none')
   const [pick, setPick] = useState<TierId | null>(null)
+  const [how, setHow] = useState<Way | null>(null)
   const [refused, setRefused] = useState<string | null>(null)
   // A switch error from before the sheet opened has already been shown as a message; it is not shown again.
   const [earlier] = useState(modelSwitch)
@@ -113,9 +147,14 @@ export function SettingsPanel({ onClose, modelName, modelSwitch, problem }: Prop
   }, [])
 
   const name = info?.modelName ?? modelName
+  // More than one model on disk: the one in use and sizes kept beside it.
+  const several = (info?.tiers.filter((t) => t.downloaded && !t.active).length ?? 0) > 0
   const switching = modelSwitch != null && ['downloading', 'verifying', 'checking', 'swapping'].includes(modelSwitch.phase)
   // The sheet shows the model that was switched to as soon as it is in place.
-  useEffect(() => { if (modelSwitch?.phase === 'done') { setOpen('none'); send({ cmd: 'settings' }) } }, [modelSwitch?.phase])
+  useEffect(() => {
+    if (modelSwitch?.phase === 'done') { setOpen('none'); setPick(null); setHow(null); send({ cmd: 'settings' }) }
+    if (modelSwitch?.phase === 'fetched') send({ cmd: 'settings' })
+  }, [modelSwitch?.phase])
   useEffect(() => { if (switching) setOpen('none') }, [switching])
 
   // Esc closes; focus moves into the sheet so the keyboard starts there.
@@ -162,16 +201,24 @@ export function SettingsPanel({ onClose, modelName, modelSwitch, problem }: Prop
           {switching && modelSwitch ? <SwitchProgress s={modelSwitch} current={name} /> : (
             <>
               {info && info.tiers.some((t) => t.available && !t.active) && (() => {
-                // Another size to switch to: the one picked, else the one that suits this Mac, else the next that can be used.
+                // Another size: the one picked, else the one that suits this Mac, else the next that can be used.
                 const others = info.tiers.filter((t) => !t.active && pickable(t))
                 const to = others.find((t) => t.id === pick) ?? others.find((t) => t.suggested) ?? others[0]
                 const suggested = info.tiers.find((t) => t.suggested && t.available)
+                const gbMem = Math.round(info.memory / 2 ** 30)
+                const here = info.tiers.filter((t) => t.downloaded)
+                // What happens to the model in use. A model of the person's own is always replaced: Minimum keeps one of those at most.
+                const ways: Way[] = !to ? [] : to.downloaded
+                  ? (info.custom ? ['replace'] : ['keep', 'replace'])
+                  : (info.custom ? ['fetch', 'replace'] : ['fetch', 'keep', 'replace'])
+                const way: Way = how && ways.includes(how) ? how : (to?.downloaded && !info.custom ? 'keep' : 'replace')
                 return (
                   <div>
                     <Row label={info.custom ? 'Use Minimum 1.0' : 'Model size'}
-                      detail={info.custom ? `Choose a size. It replaces ${name}.`
-                        : suggested?.active ? `${suggested.name} suits this Mac's ${Math.round(info.memory / 2 ** 30)} GB of memory.`
-                        : suggested ? `${suggested.name} is recommended for this Mac's ${Math.round(info.memory / 2 ** 30)} GB of memory.` : undefined}>
+                      detail={[info.custom ? `Choose a size. Downloaded sizes switch straight away.`
+                        : suggested?.active ? `${suggested.name} suits this Mac's ${gbMem} GB of memory.`
+                        : suggested ? `${suggested.name} is recommended for this Mac's ${gbMem} GB of memory.` : '',
+                        here.length > 1 ? `Downloaded: ${here.map((t) => t.id).join(', ')}.` : ''].filter(Boolean).join(' ') || undefined}>
                       <button type="button" className={quiet} aria-expanded={open === 'sizes'}
                         onClick={() => { setRefused(null); setOpen((o) => (o === 'sizes' ? 'none' : 'sizes')) }}>
                         {open === 'sizes' ? 'Close' : 'Change…'}
@@ -183,17 +230,31 @@ export function SettingsPanel({ onClose, modelName, modelSwitch, problem }: Prop
                           transition={{ duration: 0.3, ease }} className="overflow-hidden px-4">
                           <div className="pb-4">
                             <TierList tiers={info.tiers} value={to?.id ?? null} size="bytes" markActive
-                              onChange={(t) => { setRefused(null); if (!info.tiers.find((x) => x.id === t)?.active) setPick(t) }} />
+                              onChange={(t) => { setRefused(null); setHow(null); if (!info.tiers.find((x) => x.id === t)?.active) setPick(t) }} />
                             {to && (
                               <div className="mt-4">
-                                <p className="px-1 pb-2 text-[12px] leading-[18px] text-faint">
-                                  This replaces {name}. Minimum downloads {to.name} first, then deletes {name}.
-                                </p>
-                                <HoldButton size="sm" holdTime={1000} radius={12} onHold={() => send({ cmd: 'useTier', tier: to.id })}
+                                <div role="radiogroup" aria-label={`What to do with ${to.name}`} className="flex flex-col gap-0.5">
+                                  {ways.map((w) => (
+                                    <WayRow key={w} on={w === way} onPick={() => { setRefused(null); setHow(w) }}
+                                      label={wayLabel(w, to.downloaded, name)} />
+                                  ))}
+                                </div>
+                                <p className="px-1 pt-2 pb-2 text-[12px] leading-[18px] text-faint">{wayDetail(way, to.name, to.downloaded, name)}</p>
+                                <HoldButton size="sm" holdTime={1000} radius={12}
+                                  onHold={() => send(way === 'fetch' ? { cmd: 'fetchTier', tier: to.id } : { cmd: 'useTier', tier: to.id, mode: way })}
                                   backgroundColor="rgba(28,28,30,0.045)" fillColor={INK} textColor="#48484C" fillTextColor="#ffffff"
-                                  doneLabel="Starting the download" glow={false} className="w-full">
-                                  Hold to use {to.name}
+                                  doneLabel={to.downloaded ? 'Switching' : 'Starting the download'} glow={false} className="w-full">
+                                  {way === 'fetch' ? `Hold to download ${to.name}` : to.downloaded ? `Hold to switch to ${to.name}` : `Hold to download and switch`}
                                 </HoldButton>
+                                {to.downloaded && (
+                                  <div className="mt-2">
+                                    <HoldButton size="sm" holdTime={1200} radius={12} onHold={() => send({ cmd: 'deleteTier', tier: to.id })}
+                                      backgroundColor="transparent" fillColor={INK} textColor="#6E6E73" fillTextColor="#ffffff"
+                                      icon={<HugeiconsIcon icon={Delete02Icon} size={14} />} doneLabel="Deleted" glow={false} className="w-full">
+                                      Hold to delete {to.name} · frees {gb(to.bytes ?? 0)}
+                                    </HoldButton>
+                                  </div>
+                                )}
                               </div>
                             )}
                             {refused && <p role="alert" className="mt-2 px-1 text-[13px] leading-5 text-dim">{refused}</p>}
@@ -205,7 +266,7 @@ export function SettingsPanel({ onClose, modelName, modelSwitch, problem }: Prop
                 )
               })()}
               <div>
-                <Row label="Use a different model" detail="Paste a Hugging Face link. Minimum keeps one model at a time.">
+                <Row label="Use a different model" detail="Paste a Hugging Face link. It replaces the model in use.">
                   <button type="button" className={quiet} aria-expanded={open === 'find'} disabled={!info}
                     onClick={() => { setRefused(null); setOpen((o) => (o === 'find' ? 'none' : 'find')) }}>
                     {open === 'find' ? 'Close' : 'Choose…'}
@@ -230,11 +291,11 @@ export function SettingsPanel({ onClose, modelName, modelSwitch, problem }: Prop
             <HoldButton size="sm" holdTime={1500} radius={12} disabled={!info?.modelReady || switching}
               onHold={() => window.setTimeout(() => { send({ cmd: 'deleteModel' }); onClose() }, 500)}
               backgroundColor="rgba(28,28,30,0.045)" fillColor={INK} textColor="#48484C" fillTextColor="#ffffff"
-              icon={<HugeiconsIcon icon={Delete02Icon} size={15} />} doneLabel="Model deleted" glow={false} className="w-full">
-              Hold to delete model
+              icon={<HugeiconsIcon icon={Delete02Icon} size={15} />} doneLabel={several ? 'Models deleted' : 'Model deleted'} glow={false} className="w-full">
+              {several ? 'Hold to delete all models' : 'Hold to delete model'}
             </HoldButton>
             <p className="mt-2 px-1 text-[12px] leading-[18px] text-faint">
-              Frees {info?.modelReady ? gb(info.modelBytes) : 'its space'}. Your conversations stay, and Minimum offers to download the model again next time.
+              Frees {info?.modelReady ? gb(info.allBytes ?? info.modelBytes) : 'its space'}. Your conversations stay, and Minimum offers to download a model again next time.
             </p>
           </div>
         </Section>

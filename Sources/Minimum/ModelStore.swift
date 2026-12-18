@@ -155,6 +155,41 @@ enum ModelStore {
         return "Too large for this Mac's \(String(format: "%.0f", (Double(memory) / Double(1 << 30)).rounded())) GB of memory."
     }
 
+    // MARK: - Sizes kept beside the one in use
+
+    /// Sizes of Minimum 1.0 downloaded ahead, or kept after switching away, so switching back needs no download.
+    /// Listed in Models/kept.json; their files are never pruned. The size in use is never listed.
+    private static var keptURL: URL { dir.appendingPathComponent("kept.json") }
+
+    static var kept: [Tier] {
+        let k = (try? Data(contentsOf: keptURL)).flatMap { try? JSONDecoder().decode([Tier].self, from: $0) } ?? []
+        return Tier.allCases.filter(k.contains)
+    }
+
+    private static func setKept(_ k: [Tier]) {
+        let list = Tier.allCases.filter(k.contains)
+        if list.isEmpty { try? FileManager.default.removeItem(at: keptURL); return }
+        if let d = try? JSONEncoder().encode(list) { try? d.write(to: keptURL, options: .atomic) }
+    }
+
+    static func keep(_ t: Tier) { setKept(kept + [t]) }
+    static func unkeep(_ t: Tier) { setKept(kept.filter { $0 != t }) }
+
+    /// Every file of this size is here and has passed its fingerprint check.
+    static func isDownloaded(_ t: Tier) -> Bool {
+        let f = spec(t).files
+        return !f.isEmpty && f.allSatisfy(isVerified)
+    }
+
+    /// Deletes a kept size: its files, any partial download of them, and its place in the list.
+    static func removeTier(_ t: Tier) {
+        spec(t).files.forEach(remove)
+        unkeep(t)
+    }
+
+    /// The model files kept beside the one in use.
+    static var keptFiles: [File] { kept.flatMap { spec($0).files } }
+
     /// Minimum 1.0 S, the size every install before the sizes existed was running.
     static var minimumFile: File { spec(.s).file! }
 
@@ -321,15 +356,22 @@ enum ModelStore {
     /// Call with the engine unloaded: a loaded copy would be running a file that no longer exists.
     /// Returns false, with nothing changed, when the choice can't be saved: the old model is not deleted
     /// for a choice that wouldn't survive a relaunch.
+    /// With `keepOld`, a size of Minimum 1.0 that is replaced stays on disk as a kept size instead (a model the
+    /// person chose is always replaced: Minimum keeps one of those at most).
     @discardableResult
-    static func activate(_ new: Choice) -> Bool {
+    static func activate(_ new: Choice, keepOld: Bool = false) -> Bool {
         let before = active
         var c = new
         let incoming = Set(c.asFiles.map { $0.name.lowercased() })
-        let leaving = before.asFiles.map(\.name).filter { !incoming.contains($0.lowercased()) }
+        var leaving = before.asFiles.map(\.name).filter { !incoming.contains($0.lowercased()) }
+        var keptOld: Tier?
+        if keepOld, before.kind == .minimum, let t = before.tier, t != c.tier, isDownloaded(t) {
+            keep(t); keptOld = t; leaving = []
+        }
         c.retired = Array(Set((before.retired ?? []) + leaving))
         c.pending = nil
-        guard setActive(c) else { setActive(before); return false }
+        guard setActive(c) else { setActive(before); if let t = keptOld { unkeep(t) }; return false }
+        if let t = c.tier { unkeep(t) }
         pruneStale()
         return true
     }
@@ -453,7 +495,10 @@ enum ModelStore {
         var gone = retiredNames
         var unswapped: [String] = []
         var c = active
-        let keep = Set(files.map { $0.name.lowercased() })
+        // A kept size whose files have gone (deleted by hand) is no longer listed.
+        let stillHere = kept.filter(isDownloaded)
+        if stillHere != kept { setKept(stillHere) }
+        let keep = Set((files + keptFiles).map { $0.name.lowercased() })
         var changed = false
         if let retired = c.retired, !retired.isEmpty {
             gone += retired.filter { !keep.contains($0.lowercased()) }

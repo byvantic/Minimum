@@ -261,7 +261,11 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         case "useModel":
             useModel(path: body["path"] as? String ?? "")
         case "useTier":
-            useTier(body["tier"] as? String ?? "S")
+            useTier(body["tier"] as? String ?? "S", mode: (body["mode"] as? String).flatMap(ModelSwitch.Mode.init(rawValue:)) ?? .replace)
+        case "fetchTier":
+            useTier(body["tier"] as? String ?? "", mode: .fetch)
+        case "deleteTier":
+            deleteTier(body["tier"] as? String ?? "")
         case "cancelSwitch":
             switcher.cancel()
         case "load":
@@ -343,6 +347,8 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             "tier": model.tier?.rawValue ?? "",
             "tiers": tierList(),
             "memory": ModelStore.memory,
+            // Everything Delete model frees: the model in use, kept sizes and the speech model.
+            "allBytes": ModelStore.onDisk(of: ModelStore.files + ModelStore.keptFiles),
             "loadAtLaunch": UserDefaults.standard.bool(forKey: Self.loadAtLaunchKey),
             "autoUpdates": updater?.automaticallyChecksForUpdates ?? false,
             "canUpdate": updater != nil,
@@ -359,6 +365,7 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         if let t = switcher.target { switcher.cancel(); ModelStore.remove(t) }
         stopRecordingIfNeeded()
         engine.unload { [weak self] in
+            ModelStore.kept.forEach(ModelStore.removeTier)
             ModelStore.files.forEach(ModelStore.remove)
             ModelStore.pruneStale()
             DispatchQueue.main.async {
@@ -573,7 +580,8 @@ extension WebController {
         let speech = ModelStore.isVerified(ModelStore.speechFile) ? 0 : ModelStore.speechFile.bytes
         return ModelStore.tiers.map { s in
             var t: [String: Any] = ["id": s.tier.rawValue, "name": s.tier.name, "blurb": s.blurb, "available": s.file != nil,
-                                    "suggested": s.tier == suggested, "active": active.tier == s.tier]
+                                    "suggested": s.tier == suggested, "active": active.tier == s.tier,
+                                    "downloaded": ModelStore.isDownloaded(s.tier)]
             if !s.files.isEmpty {
                 let refusal = ModelStore.refusal(s.tier)
                 t["bytes"] = s.bytes
@@ -663,21 +671,33 @@ extension WebController {
 
     /// Chooses a size of Minimum 1.0: in Settings it downloads beside the model in use and replaces it; on the
     /// setup screen (after a model of the person's own) it becomes the one the download button fetches.
-    fileprivate func useTier(_ id: String) {
+    /// `mode` says what happens to the size in use: replaced, kept, or (`fetch`) left in use while this one downloads.
+    fileprivate func useTier(_ id: String, mode: ModelSwitch.Mode = .replace) {
         func refuse(_ m: String) { emit("modelRefused", ["message": m]) }
         guard let t = ModelStore.Tier(rawValue: id) else { return refuse("Minimum doesn't know that size.") }
         guard let choice = ModelStore.Choice.builtIn(t) else { return refuse("\(t.name) isn't available yet.") }
         if ModelStore.active.tier == t { return refuse("You're already using \(t.name).") }
         if let why = ModelStore.refusal(t) { return refuse(why) }
-        install(choice, refuse: refuse)
+        if mode == .fetch && ModelStore.activeModelPath == nil { return refuse("Download your first model before adding more.") }
+        install(choice, mode: mode, refuse: refuse)
+    }
+
+    /// Deletes a size that is kept beside the one in use.
+    fileprivate func deleteTier(_ id: String) {
+        func refuse(_ m: String) { emit("modelRefused", ["message": m]) }
+        guard let t = ModelStore.Tier(rawValue: id) else { return refuse("Minimum doesn't know that size.") }
+        if ModelStore.active.tier == t { return refuse("\(t.name) is the model in use. Switch to another first.") }
+        if switcher.target?.tier == t { return refuse("\(t.name) is downloading. Cancel it first.") }
+        ModelStore.removeTier(t)
+        emitSettings()
     }
 
     /// Returns whether the choice was made (or its switch started).
     @discardableResult
-    private func install(_ choice: ModelStore.Choice, refuse: (String) -> Void) -> Bool {
+    private func install(_ choice: ModelStore.Choice, mode: ModelSwitch.Mode = .replace, refuse: (String) -> Void) -> Bool {
         if ModelStore.activeModelPath != nil {
             if downloader.running { refuse("Wait for the current download to finish first."); return false }
-            if let why = switcher.start(choice) { refuse(why); return false }
+            if let why = switcher.start(choice, mode: mode) { refuse(why); return false }
             return true
         }
         // Nothing is installed yet (the setup screen): the choice is made now, and the download follows.
@@ -694,7 +714,7 @@ extension WebController {
 
     fileprivate func switchEvent(_ e: ModelSwitch.Event) {
         let name = switcher.target?.name ?? ModelStore.active.name
-        var s: [String: Any] = ["name": name]
+        var s: [String: Any] = ["name": name, "mode": switcher.mode.rawValue]
         switch e {
         case .progress(let p):
             s["phase"] = "downloading"; s["done"] = p.done; s["total"] = p.total; s["speed"] = p.bytesPerSecond
@@ -704,6 +724,9 @@ extension WebController {
         case .swapping: s["phase"] = "swapping"
         case .paused: s["phase"] = "idle"
         case .failed(let m): s["phase"] = "error"; s["message"] = m
+        case .fetched(let c):
+            s["name"] = c.name; s["phase"] = "fetched"
+            emitSettings()
         case .done(let c):
             s["name"] = c.name; s["phase"] = "done"
             emit("model", modelInfo())

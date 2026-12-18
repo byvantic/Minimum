@@ -10,7 +10,7 @@ export type ThinkingLevel = 'instant' | 'balanced' | 'ultra'
 export type SetupPhase = 'needed' | 'downloading' | 'verifying' | 'ready' | 'error'
 /** Settings page: what the native side knows. Bytes for sizes; `lastCheck` in ms since 1970. `repo` is set only for a model the person chose. */
 export type SettingsInfo = { version: string; build: string; modelReady: boolean; modelBytes: number; free: number
-  modelName: string; quant: string; custom: boolean; repo?: string; tier: TierId | ''; tiers: TierInfo[]; memory: number
+  modelName: string; quant: string; custom: boolean; repo?: string; tier: TierId | ''; tiers: TierInfo[]; memory: number; allBytes?: number
   loadAtLaunch: boolean; autoUpdates: boolean; canUpdate: boolean; lastCheck?: number }
 /** `model` is the name of the model being downloaded; `custom` is true when the person chose it. A `message` can come with `needed` too. */
 export type SetupState = { phase: SetupPhase; done: number; total: number; free: number; speed?: number; eta?: number; message?: string
@@ -19,14 +19,15 @@ export type SetupState = { phase: SetupPhase; done: number; total: number; free:
 export type TierId = 'T' | 'S' | 'M' | 'L' | 'XL'
 /** A size of Minimum 1.0. A size with no model yet (`available` false) has no `bytes`. `download` adds the speech model
  *  when the setup screen would fetch it too. `suggested` is the size that suits this Mac's memory. */
-export type TierInfo = { id: TierId; name: string; blurb: string; available: boolean; suggested: boolean; active: boolean
+export type TierInfo = { id: TierId; name: string; blurb: string; available: boolean; suggested: boolean; active: boolean; downloaded: boolean
   bytes?: number; download?: number; fit?: 'ok' | 'tight' | 'refuse'; note?: string }
 
 /** One file of a Hugging Face repository that can be chosen. `note` is why it is a squeeze or refused ('' when it is fine). */
 export type ModelFileInfo = { path: string; name: string; bytes: number; quant: string; fit: 'ok' | 'tight' | 'refuse'; note: string; recommended: boolean }
 /** Replacing the installed model with another: `idle` once cancelled. The old model keeps running until `swapping`. */
-export type SwitchPhase = 'idle' | 'downloading' | 'verifying' | 'checking' | 'swapping' | 'done' | 'error'
-export type SwitchState = { phase: SwitchPhase; name: string; done?: number; total?: number; speed?: number; eta?: number; message?: string }
+export type SwitchPhase = 'idle' | 'downloading' | 'verifying' | 'checking' | 'swapping' | 'done' | 'fetched' | 'error'
+/** `mode`: `replace` deletes the model in use after the switch, `keep` keeps it downloaded, `fetch` only downloads (`fetched` when done). */
+export type SwitchState = { phase: SwitchPhase; name: string; mode?: 'replace' | 'keep' | 'fetch'; done?: number; total?: number; speed?: number; eta?: number; message?: string }
 
 /** What the model uses to look something up when web access is on: a search, or opening one page. */
 export type LookupTool = 'web_search' | 'fetch_page'
@@ -66,7 +67,9 @@ export type Command =
   | { cmd: 'setupPause' }
   | { cmd: 'findModel'; link: string }
   | { cmd: 'useModel'; path: string }
-  | { cmd: 'useTier'; tier: TierId }
+  | { cmd: 'useTier'; tier: TierId; mode?: 'replace' | 'keep' }
+  | { cmd: 'fetchTier'; tier: TierId }
+  | { cmd: 'deleteTier'; tier: TierId }
   | { cmd: 'cancelSwitch' }
   | { cmd: 'settings' }
   | { cmd: 'setLoadAtLaunch'; on: boolean }
@@ -137,13 +140,15 @@ let mockTimer = 0
 // The model the preview pretends is installed; "own" is what a link such as huggingface.co/owner/model turns it into.
 let mockOwn = false
 let mockFound: ModelFileInfo[] = []
+// Sizes the preview pretends are kept beside the one in use (?kept=T,L to start with some).
+let mockKept = new Set<TierId>((new URLSearchParams(location.search).get('kept') ?? '').split(',').filter(Boolean) as TierId[])
 const mockName = () => (mockOwn ? 'Qwen3 0.6B' : `Minimum 1.0 ${mockTier}`)
 const mockTiers = (): TierInfo[] => MOCK_TIERS.map((t) => {
   const available = !mockSoon || t.id === 'S'
   // As on a 24 GB Mac: M is suggested, so T to L can be chosen and XL can't.
   const fit: 'ok' | 'refuse' = t.id === 'XL' ? 'refuse' : 'ok'
   return { id: t.id, name: `Minimum 1.0 ${t.id}`, blurb: t.blurb, available, suggested: mockSoon ? t.id === 'S' : t.id === 'M',
-    active: !mockOwn && mockTier === t.id, ...(available ? { bytes: t.bytes, download: t.bytes + (mockDone >= MOCK_TOTAL ? 0 : VOICE), fit,
+    active: !mockOwn && mockTier === t.id, downloaded: (!mockOwn && mockTier === t.id && mockDone >= MOCK_TOTAL) || mockKept.has(t.id), ...(available ? { bytes: t.bytes, download: t.bytes + (mockDone >= MOCK_TOTAL ? 0 : VOICE), fit,
       note: fit === 'refuse' ? "Too large for this Mac's 24 GB of memory." : '' } : {}) }
 })
 const mockSetup = (phase: SetupPhase, extra: Partial<SetupState> = {}): SetupState =>
@@ -188,7 +193,16 @@ function mock(c: Command) {
         if (!toMinimum) send({ cmd: 'setupStart' })
         break
       }
-      // Settings: the new model downloads beside the old one, then replaces it.
+      // Settings: the new model downloads beside the old one, then replaces it (or, with `keep`, sits beside it).
+      const mode = c.cmd === 'useTier' ? (c.mode ?? 'replace') : 'replace'
+      const finish = () => {
+        if (mode === 'keep' && !mockOwn) mockKept.add(mockTier)
+        mockKept.delete(tier)
+        mockOwn = !toMinimum; mockTier = tier; MOCK_TOTAL = bytes; mockDone = bytes
+        window.__minimum!.receive(mockModel())
+        window.__minimum!.receive({ type: 'modelSwitch', phase: 'done', name, mode })
+      }
+      if (toMinimum && mockKept.has(tier)) { emit({ type: 'modelSwitch', phase: 'swapping', name, mode }); window.setTimeout(finish, 800); break }
       let done = 0
       clearInterval(mockTimer)
       mockTimer = window.setInterval(() => {
@@ -197,14 +211,27 @@ function mock(c: Command) {
         clearInterval(mockTimer)
         window.__minimum!.receive({ type: 'modelSwitch', phase: 'checking', name })
         emit({ type: 'modelSwitch', phase: 'swapping', name }, 700)
-        window.setTimeout(() => {
-          mockOwn = !toMinimum; mockTier = tier; MOCK_TOTAL = bytes; mockDone = bytes
-          window.__minimum!.receive(mockModel())
-          window.__minimum!.receive({ type: 'modelSwitch', phase: 'done', name })
-        }, 1400)
+        window.setTimeout(finish, 1400)
       }, 250)
       break
     }
+    case 'fetchTier': {
+      const name = `Minimum 1.0 ${c.tier}`, total = tierBytes(c.tier)
+      let done = 0
+      clearInterval(mockTimer)
+      mockTimer = window.setInterval(() => {
+        done = Math.min(total, done + 40e6)
+        if (done < total) { window.__minimum!.receive({ type: 'modelSwitch', phase: 'downloading', name, mode: 'fetch', done, total, speed: 40e6 }); return }
+        clearInterval(mockTimer)
+        mockKept.add(c.tier)
+        window.__minimum!.receive({ type: 'modelSwitch', phase: 'fetched', name, mode: 'fetch' })
+      }, 250)
+      break
+    }
+    case 'deleteTier':
+      mockKept.delete(c.tier)
+      send({ cmd: 'settings' })
+      break
     case 'cancelSwitch':
       clearInterval(mockTimer)
       emit({ type: 'modelSwitch', phase: 'idle', name: mockName() })
@@ -227,6 +254,7 @@ function mock(c: Command) {
       emit({ type: 'settings', version: '1.0.1', build: '3', modelReady: mockDone >= MOCK_TOTAL, modelBytes: mockDone, free: 412e9,
         modelName: mockName(), quant: mockOwn ? 'Q4_K_M' : 'Q4_K_S', custom: mockOwn, repo: mockOwn ? 'unsloth/Qwen3-0.6B-GGUF' : undefined,
         tier: mockOwn ? '' : mockTier, tiers: mockTiers(), memory: MOCK_MEMORY,
+        allBytes: mockDone + [...mockKept].reduce((n, t) => n + tierBytes(t), 0),
         loadAtLaunch: localStorage.getItem('mock.loadAtLaunch') === '1', autoUpdates: true, canUpdate: true, lastCheck: Date.now() - 3.6e6 }, 30)
       break
     case 'setLoadAtLaunch': localStorage.setItem('mock.loadAtLaunch', c.on ? '1' : '0'); break

@@ -290,6 +290,7 @@ export function useMinimum() {
           const { type: _t, ...rest } = e
           setModelSwitch(rest)
           if (e.phase === 'done') notify(`Now using ${e.name}.`)
+          if (e.phase === 'fetched') notify(`${e.name} is downloaded. Switch to it in Settings any time.`)
           // A switch that fails with Settings closed would otherwise say nothing.
           if (e.phase === 'error' && e.message) notify(e.message)
           break

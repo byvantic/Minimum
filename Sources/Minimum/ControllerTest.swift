@@ -26,7 +26,8 @@ enum ControllerTest {
         // switches in Settings), loads it and asks it something. Gigabytes each, so only on request.
         let sizes = args.firstIndex(of: "--sizes").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
         DispatchQueue.global().async {
-            if let sizes { runSizes(sizes.split(separator: ",").compactMap { ModelStore.Tier(rawValue: String($0)) }) }
+            if args.contains("--keep") { runKeep() }
+            else if let sizes { runSizes(sizes.split(separator: ",").compactMap { ModelStore.Tier(rawValue: String($0)) }) }
             else { run(args.contains("--minimum-back")) }
             // As the app does on quit: a model still loaded when the process exits takes Metal down with it.
             Engine.shared.shutdown()
@@ -116,6 +117,88 @@ enum ControllerTest {
             check(reply.contains("51"), "answers: \(reply.suffix(80).replacingOccurrences(of: "\n", with: " "))")
             check(thought == spec.thinks, "thinks: \(thought), as its entry says (\(spec.thinks))")
         }
+        print(failures == 0 ? "all checks passed" : "\(failures) check(s) failed")
+    }
+
+    /// `--keep`: several sizes side by side. T from the setup screen, S downloaded only, an instant switch to S that
+    /// keeps T, a switch back that deletes S, then deleting T as a kept size. About 4 GB.
+    private static func runKeep() {
+        mm_backend_init()
+        Thread.sleep(forTimeInterval: 1.5)
+        print("support folder:", ModelStore.supportDir.path)
+        let T = "Minimum 1.0 T.gguf", S = "Minimum 1.0 S.gguf", rest = ["Minimum Voice.bin", "model.json"]
+        func onDisk(_ names: [String], kept: Bool = false) -> String { (names + rest + (kept ? ["kept.json"] : [])).sorted().joined(separator: ", ") }
+        func tiers() -> [[String: Any]] {
+            forget(); send(["cmd": "settings"])
+            return wait(for: "settings", timeout: 5)?["tiers"] as? [[String: Any]] ?? []
+        }
+        func tag(_ id: String, _ key: String) -> Bool { tiers().first { $0["id"] as? String == id }?[key] as? Bool == true }
+        send(["cmd": "hello"])
+        guard wait(for: "hello", timeout: 10) != nil else { return check(false, "hello") }
+
+        print("1. T from the setup screen")
+        send(["cmd": "fetchTier", "tier": "S"])
+        check(wait(for: "modelRefused", timeout: 5) != nil, "adding a size before the first model is refused")
+        forget()
+        send(["cmd": "setupStart", "tier": "T"])
+        check(wait(for: "setup", timeout: 1800) { $0["phase"] as? String == "ready" } != nil, "T downloaded")
+        send(["cmd": "load"])
+        check(wait(for: "loaded", timeout: 300) != nil, "T loads")
+
+        print("2. S downloaded only, T stays in use")
+        forget()
+        send(["cmd": "fetchTier", "tier": "S"])
+        let fetched = wait(for: "modelSwitch", timeout: 1800) { ["fetched", "done", "error"].contains($0["phase"] as? String ?? "") }
+        check(fetched?["phase"] as? String == "fetched", "S downloaded: \(fetched?["phase"] ?? "no answer") \(fetched?["message"] ?? "")")
+        check(ModelStore.active.tier == .t && ModelStore.kept == [.s], "T still in use, S kept")
+        check(files() == onDisk([S, T], kept: true), "both on disk: \(files())")
+        check(tag("S", "downloaded") && tag("T", "active"), "Settings shows S downloaded, T in use")
+        forget()
+        send(["cmd": "fetchTier", "tier": "S"])
+        check(wait(for: "modelRefused", timeout: 5) != nil, "downloading S again is refused")
+
+        print("3. switch to S, keep T: no download")
+        forget()
+        let t0 = Date()
+        send(["cmd": "useTier", "tier": "S", "mode": "keep"])
+        let toS = wait(for: "modelSwitch", timeout: 120) { ["done", "error"].contains($0["phase"] as? String ?? "") }
+        let secs = Date().timeIntervalSince(t0)
+        check(toS?["phase"] as? String == "done" && !log.contains { $0.0 == "modelSwitch" && $0.1["phase"] as? String == "downloading" }, String(format: "switched without downloading (%.0f s)", secs))
+        check(ModelStore.active.tier == .s && ModelStore.kept == [.t], "S in use, T kept")
+        check(files() == onDisk([S, T], kept: true), "both still on disk: \(files())")
+        check(wait(for: "loaded", timeout: 300) != nil && ask("What is 17 times 3? Answer with the number.").contains("51"), "S loads and answers")
+
+        print("4. switch back to T, delete S")
+        forget()
+        send(["cmd": "useTier", "tier": "T", "mode": "replace"])
+        let toT = wait(for: "modelSwitch", timeout: 120) { ["done", "error"].contains($0["phase"] as? String ?? "") }
+        check(toT?["phase"] as? String == "done", "switched to T")
+        Thread.sleep(forTimeInterval: 1)
+        check(ModelStore.active.tier == .t && ModelStore.kept.isEmpty, "T in use, nothing kept")
+        check(files() == onDisk([T]), "S deleted: \(files())")
+
+        print("5. delete a kept size")
+        forget()
+        send(["cmd": "fetchTier", "tier": "S"])
+        check(wait(for: "modelSwitch", timeout: 1800) { ["fetched", "error"].contains($0["phase"] as? String ?? "") }?["phase"] as? String == "fetched", "S downloaded again")
+        forget()
+        send(["cmd": "deleteTier", "tier": "T"])
+        check(wait(for: "modelRefused", timeout: 5) != nil, "the size in use can't be deleted")
+        forget()
+        send(["cmd": "deleteTier", "tier": "S"])
+        _ = wait(for: "settings", timeout: 5)
+        check(files() == onDisk([T]) && ModelStore.kept.isEmpty, "S deleted, T untouched: \(files())")
+
+        print("6. a kept size survives pruning, and Delete model removes everything")
+        forget()
+        send(["cmd": "fetchTier", "tier": "S"])
+        _ = wait(for: "modelSwitch", timeout: 1800) { ["fetched", "error"].contains($0["phase"] as? String ?? "") }
+        ModelStore.pruneStale()
+        check(files() == onDisk([S, T], kept: true), "pruning keeps S: \(files())")
+        forget()
+        send(["cmd": "deleteModel"])
+        Thread.sleep(forTimeInterval: 3)
+        check(!files().contains(".gguf"), "no models left: \(files())")
         print(failures == 0 ? "all checks passed" : "\(failures) check(s) failed")
     }
 

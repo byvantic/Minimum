@@ -34,6 +34,7 @@ export function TierList({ tiers, value, onChange, size, markActive = false }: P
               <span className="block truncate text-[13px] leading-5 text-text">
                 {t.name}
                 {markActive && t.active ? <span className="ml-2 text-faint">In use</span>
+                  : markActive && t.downloaded ? <span className="ml-2 text-faint">Downloaded</span>
                   : t.suggested && t.available ? <span className="ml-2 text-faint">Recommended</span> : null}
               </span>
               <span className="block text-[12px] leading-[18px] text-faint">{t.note || t.blurb}</span>

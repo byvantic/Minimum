@@ -66,7 +66,7 @@ enum ByoTest {
             case .verifying: print("  checking the bytes already on disk")
             case .checking: print("  asking llama.cpp whether it can run this file")
             case .swapping: print("  swapping: unload the old model, make this one active, delete the old file")
-            case .done: outcome = "done"; sem.signal()
+            case .done, .fetched: outcome = "done"; sem.signal()
             case .failed(let m): outcome = "failed: \(m)"; sem.signal()
             case .paused: outcome = "paused"; sem.signal()
             }

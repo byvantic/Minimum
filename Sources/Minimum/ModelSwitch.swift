@@ -13,6 +13,8 @@ final class ModelSwitch {
         case checking
         case swapping
         case done(ModelStore.Choice)
+        /// A size downloaded to keep, without switching to it.
+        case fetched(ModelStore.Choice)
         case failed(String)
         case paused
     }
@@ -22,8 +24,13 @@ final class ModelSwitch {
     /// Asked on the main queue before the swap. While a reply is being written the swap waits for it to end.
     var isBusy: () -> Bool = { false }
 
+    /// `replace`: switch, and delete the model in use. `keep`: switch, and keep the size in use downloaded.
+    /// `fetch`: only download a size, to switch to later.
+    enum Mode: String { case replace, keep, fetch }
+
     /// The model being switched to, from `start` until the switch ends.
     private(set) var target: ModelStore.Choice?
+    private(set) var mode: Mode = .replace
 
     private let engine: Engine
     private let downloader = ModelDownloader()
@@ -39,8 +46,11 @@ final class ModelSwitch {
     }
 
     /// Starts downloading `choice`. Returns why it can't, in words for the person, or nil once it has started.
-    func start(_ choice: ModelStore.Choice) -> String? {
+    /// A size that is already downloaded is switched to at once.
+    func start(_ choice: ModelStore.Choice, mode: Mode = .replace) -> String? {
         guard target == nil else { return "Another model is already being downloaded." }
+        if mode == .fetch, let t = choice.tier, ModelStore.isDownloaded(t) { return "\(choice.name) is already downloaded." }
+        self.mode = mode
         let files = choice.asFiles
         // The old model stays until the new one is checked, so both need room at once.
         let need = ModelStore.total(of: files) - ModelStore.onDisk(of: files) + 512 << 20
@@ -64,7 +74,12 @@ final class ModelSwitch {
         case .verifying: onEvent?(.verifying)
         case .paused: target = nil; ModelStore.setPending(nil); onEvent?(.paused)
         case .failed(let m): fail(m, discard: false)
-        case .finished: check()
+        case .finished:
+            guard mode == .fetch, let t = target?.tier, let c = target else { return check() }
+            ModelStore.keep(t)
+            ModelStore.setPending(nil)
+            target = nil
+            onEvent?(.fetched(c))
         }
     }
 
@@ -97,7 +112,8 @@ final class ModelSwitch {
         guard !isBusy() else { return DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in swap(choice) } }
         onEvent?(.swapping)
         var saved = false
-        engine.replaceModel(swap: { saved = ModelStore.activate(choice) }, completion: { [self] in
+        let keepOld = mode == .keep
+        engine.replaceModel(swap: { saved = ModelStore.activate(choice, keepOld: keepOld) }, completion: { [self] in
             DispatchQueue.main.async { [self] in
                 guard saved else {
                     // The old model is still the one on disk; it was unloaded for the swap, so it comes back.

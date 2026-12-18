@@ -222,11 +222,12 @@ Either way:
 3. **Start it.** At first launch, press **Download**. In Settings, hold the button for a second to
    confirm, because it replaces the model you have.
 
-**One model at a time.** Minimum never loads two models, and keeps only one once a switch is done. In
-Settings, the new model downloads beside the current one, which keeps working meanwhile. Once the download is complete, checked and found to run,
-Minimum swaps them, deletes the old one and loads the new one. A reply that's being written finishes
-first, and **Cancel** keeps what has downloaded so far. Your conversations are kept. To go back, choose
-**Use Minimum 1.0** in Settings and pick a size, which downloads it again. Dictation carries on with Minimum
+**One model of your own at a time.** Minimum never loads two models, and a model you choose replaces
+the one you have. In Settings, the new model downloads beside the current one, which keeps working
+meanwhile. Once the download is complete, checked and found to run, Minimum swaps them, deletes the old
+one and loads the new one. A reply that's being written finishes first, and **Cancel** keeps what has
+downloaded so far. Your conversations are kept. To go back, choose **Use Minimum 1.0** in Settings and
+pick a size. Sizes of Minimum 1.0 you kept downloaded switch straight away. Dictation carries on with Minimum
 Voice, which is downloaded alongside your model at first launch.
 
 ### Will it fit?
@@ -275,7 +276,14 @@ Open Settings with the gear at the bottom left, or press <kbd>⌘</kbd> <kbd>,</
 
 - **The model**: which model you're using and how much space it takes, with **Show in Finder**.
 - **Model size**: switch to another size of Minimum 1.0. The recommended one for your Mac is marked, and
-  you hold to confirm. The new size downloads while the current one keeps working, then replaces it.
+  you hold to confirm. Pick what happens to the size you have:
+  - **Download only, switch later**: the new size downloads in the background and waits, so switching
+    to it later is instant.
+  - **Keep** the current size: both stay downloaded and you can switch back and forth without waiting.
+  - **Delete** the current size: it's removed once the new one is in use, to free its space.
+
+  Sizes you've downloaded are marked **Downloaded**, switch straight away and can be deleted one by one.
+  **Hold to delete all models** removes every size and frees all their space.
 - **Load when Minimum opens**: have the model ready the moment the app starts, or leave it off and
   it loads with your first question.
 - **Use a different model**: paste a Hugging Face link and hold to switch (see
@@ -410,9 +418,9 @@ will open the page for you. See <a href="#web-access">Web access</a>.
 <summary><b>Can I use my own model?</b></summary>
 <br>
 Yes. Paste a Hugging Face link under <b>Use your own model</b> at first launch, or in Settings under
-<b>Use a different model</b>. It has to be a public model in a single GGUF file, and Minimum keeps
-one model at a time: choosing another replaces the one you have, and you can switch back to Minimum 1.0
-in Settings. A model you choose carries its own licence. See
+<b>Use a different model</b>. It has to be a public model in a single GGUF file. Minimum keeps one
+model of your own at a time: choosing another replaces the one you have, and you can switch back to
+Minimum 1.0 in Settings. Sizes of Minimum 1.0 can be kept side by side. A model you choose carries its own licence. See
 <a href="#use-your-own-model">Use your own model</a>.
 </details>
 
