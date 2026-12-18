@@ -114,7 +114,7 @@ type RunClock = { t0: number; at: number; tokens: number; samples: number }
 export function useMinimum() {
   const [llm, setLlm] = useState<LlmState>('unloaded')
   const [setup, setSetup] = useState<SetupState | null>(null)
-  const [model, setModel] = useState<ModelInfo>({ name: 'Minimum 1.0', quant: 'Q4_K_S', bytes: 0, context: 16384, custom: false, thinking: true })
+  const [model, setModel] = useState<ModelInfo>({ name: 'Minimum 1.0 S', quant: 'Q4_K_S', bytes: 0, context: 16384, custom: false, thinking: true })
   const [messages, setMessages] = useState<Message[]>([])
   const [liveTps, setLiveTps] = useState(0)
   const [tpsHistory, setTpsHistory] = useState<TpsPoint[]>([])

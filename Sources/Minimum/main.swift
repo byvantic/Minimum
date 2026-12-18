@@ -9,6 +9,12 @@ if CommandLine.arguments.contains("--selftest") {
     exit(0)
 }
 
+// `Minimum --loadtest <file.gguf>` checks llama.cpp can read and load a file (the first part of one in parts too).
+if let i = CommandLine.arguments.firstIndex(of: "--loadtest"), CommandLine.arguments.indices.contains(i + 1) {
+    SelfTest.load(CommandLine.arguments[i + 1])
+    exit(0)
+}
+
 // `Minimum --webtest "question"` and `Minimum --webtool search|fetch "text"` check web access (see WebTest.swift).
 if CommandLine.arguments.contains("--webtest") || CommandLine.arguments.contains("--webtool") {
     WebTest.run(CommandLine.arguments)

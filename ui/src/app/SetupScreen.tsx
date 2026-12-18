@@ -3,8 +3,10 @@ import { AnimatePresence, motion } from 'motion/react'
 import lockup from '@/assets/lockup.svg'
 import StatusMark from '@/components/StatusMark'
 import WakeSlider from '@/components/WakeSlider'
-import { onNative, send, type SetupState } from '@/lib/bridge'
+import { onNative, send, type SetupState, type TierId } from '@/lib/bridge'
 import { ModelPicker } from './ModelPicker'
+import { TierList } from './TierList'
+import { pickable } from './tiers'
 
 const ease = [0.22, 1, 0.36, 1] as const
 
@@ -29,7 +31,7 @@ type Props = {
  * over to the app once the files have passed their fingerprint check.
  */
 export function SetupScreen({ setup, onDone }: Props) {
-  const { phase, done, total, speed = 0, eta, message, free, model = 'Minimum 1.0', custom = false } = setup
+  const { phase, done, total, speed = 0, eta, message, free, model = 'Minimum 1.0 S', custom = false, tiers = [], memory = 0 } = setup
   const pct = total > 0 ? Math.min(100, (done / total) * 100) : 0
   const started = done > 0
   const [requested, setRequested] = useState(false)
@@ -58,10 +60,18 @@ export function SetupScreen({ setup, onDone }: Props) {
     return () => clearTimeout(t)
   }, [phase, onDone])
 
-  const start = () => { setRefusal(null); setRequested(true); send({ cmd: 'setupStart' }) }
+  // Before anything has arrived, Minimum 1.0's sizes are offered, starting on the one that suits this Mac.
+  const [pick, setPick] = useState<TierId | null>(null)
+  const sized = !custom && !started && tiers.some((t) => t.available)
+  const suggested = tiers.find((t) => t.suggested && pickable(t)) ?? tiers.find(pickable)
+  const chosen = tiers.find((t) => t.id === pick && pickable(t)) ?? suggested
+  const size = sized && chosen?.download ? chosen.download : total
+
+  const start = () => { setRefusal(null); setRequested(true); send(sized && chosen ? { cmd: 'setupStart', tier: chosen.id } : { cmd: 'setupStart' }) }
   const pause = () => send({ cmd: 'setupPause' })
 
   const markStatus = phase === 'ready' ? 'done' : phase === 'error' ? 'failed' : phase === 'downloading' || phase === 'verifying' ? 'running' : 'pending'
+  const name = sized && chosen ? chosen.name : model
   const statusText =
     phase === 'ready' ? `${model} is ready`
     : phase === 'verifying' ? 'Checking the download'
@@ -89,9 +99,10 @@ export function SetupScreen({ setup, onDone }: Props) {
         <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.7, delay: 0.12, ease }}
           className="mt-3 max-w-[460px] text-balance text-[15px] leading-6 text-dim">
           {custom
-            ? <>You chose {model}, so Minimum needs it first.</>
-            : <>Minimum runs on this Mac, so it needs the Minimum&nbsp;1.0 model first.</>}
-          {' '}It's a one-time download of {gb(total)}. After that, your conversations stay on this Mac.
+            ? <>You chose {model}, so Minimum needs it first. It's a one-time download of {gb(total)}.</>
+            : sized ? <>Minimum runs on this Mac, so it needs a model first. Pick a size: it's a one-time download.</>
+            : <>Minimum runs on this Mac, so it needs {model} first. It's a one-time download of {gb(total)}.</>}
+          {' '}After that, your conversations stay on this Mac.
         </motion.p>
 
         <div className="mt-10 flex w-full max-w-[420px] flex-col items-center">
@@ -137,18 +148,25 @@ export function SetupScreen({ setup, onDone }: Props) {
             )}
           </AnimatePresence>
 
-          {(phase === 'needed' || phase === 'error') && !busy && (
+          {(phase === 'needed' || phase === 'error') && !busy && sized && !choosing && (
+            <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, delay: 0.15, ease }}
+              className="mt-2 w-full">
+              <TierList tiers={tiers} value={chosen?.id ?? null} onChange={(t) => { setRefusal(null); setPick(t) }} size="download" />
+            </motion.div>
+          )}
+
+          {(phase === 'needed' || phase === 'error') && !busy && !choosing && (
             <motion.button type="button" onClick={start}
               initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, delay: 0.18, ease }}
               whileTap={{ scale: 0.97 }}
               className="mt-7 h-11 rounded-full bg-text px-6 text-[14px] font-medium text-panel shadow-[0_8px_24px_-12px_rgba(0,0,0,0.45)] transition-colors hover:bg-[#303032] focus-visible:outline-1 focus-visible:outline-offset-3 focus-visible:outline-text/40">
-              {phase === 'error' ? 'Try again' : started ? 'Resume download' : `Download ${model} · ${gb(total)}`}
+              {phase === 'error' && started ? 'Try again' : started ? 'Resume download' : `Download ${name} · ${gb(size)}`}
             </motion.button>
           )}
 
           {phase === 'needed' && !started && (
             <p className="mt-4 text-[12px] leading-5 text-faint">
-              {Math.round(free / 1e9)} GB free on this Mac
+              {Math.round(free / 1e9)} GB free on this Mac{sized && memory > 0 ? ` · ${Math.round(memory / 2 ** 30)} GB of memory` : ''}
             </p>
           )}
 
@@ -159,7 +177,7 @@ export function SetupScreen({ setup, onDone }: Props) {
                 {choosing ? 'Close' : custom ? 'Use another model' : 'Use your own model'}
               </button>
               {custom && (
-                <button type="button" onClick={() => { setRefusal(null); send({ cmd: 'useMinimum' }) }}
+                <button type="button" onClick={() => { setRefusal(null); send({ cmd: 'useTier', tier: suggested?.id ?? 'S' }) }}
                   className="rounded-md px-1 text-dim underline decoration-black/20 underline-offset-[3px] transition-colors hover:text-text">
                   Use Minimum 1.0 instead
                 </button>

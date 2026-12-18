@@ -33,7 +33,7 @@ const sameInputs = ({ m: a }: { m: Minimum }, { m: b }: { m: Minimum }) => (
 /** The React Bits PromptBar, with a VoicePill driven by the native microphone and whisper. */
 function ComposerView({ m }: { m: Minimum }) {
   const { llm, generating, mic, transcript, liveTranscript, micStopSignal, getMicLevel, ask, stop, notify, newChat, unload, micStart, micStop, micCancel } = m
-  // A model that doesn't think answers every level the same way, so the level picker is not shown for it.
+  // A model that doesn't think answers every level the same way, so its level is shown as fixed instead of offered.
   const thinks = m.model.thinking
   const effort = useRef('Balanced')
   const [dictating, setDictating] = useState(false)
@@ -126,7 +126,9 @@ function ComposerView({ m }: { m: Minimum }) {
       background="#ffffff" color={INK} menuBackground="#ffffff" sparkColor={MID_GRAY} sparkBoost={0}
       placeholder={placeholder}
       models={NONE}
-      efforts={EFFORTS} defaultEffort="Balanced" hideEffort={!thinks}
+      efforts={EFFORTS} defaultEffort="Balanced"
+      lockedEffort={thinks ? undefined : 'Set at default'}
+      lockedEffortHint="This model answers directly, without thinking first, so its response style can't be changed."
       onEffortChange={onEffortChange}
       sources={NONE}
       commands={COMMANDS}

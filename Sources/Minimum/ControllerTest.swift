@@ -22,7 +22,16 @@ enum ControllerTest {
         app.setActivationPolicy(.prohibited)
         controller = WebController(engine: .shared)
         controller.onEvent = { type, payload in lock.lock(); log.append((type, payload)); lock.unlock() }
-        DispatchQueue.global().async { run(args.contains("--minimum-back")); exit(failures == 0 ? 0 : 1) }
+        // `--sizes T,M,L`: downloads each size of Minimum 1.0 in turn (the first from the setup screen, the rest as
+        // switches in Settings), loads it and asks it something. Gigabytes each, so only on request.
+        let sizes = args.firstIndex(of: "--sizes").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
+        DispatchQueue.global().async {
+            if let sizes { runSizes(sizes.split(separator: ",").compactMap { ModelStore.Tier(rawValue: String($0)) }) }
+            else { run(args.contains("--minimum-back")) }
+            // As the app does on quit: a model still loaded when the process exits takes Metal down with it.
+            Engine.shared.shutdown()
+            exit(failures == 0 ? 0 : 1)
+        }
         app.run()
     }
 
@@ -77,6 +86,39 @@ enum ControllerTest {
         return wait(for: "modelFound", timeout: 30)
     }
 
+    private static func runSizes(_ sizes: [ModelStore.Tier]) {
+        mm_backend_init()
+        Thread.sleep(forTimeInterval: 1.5)
+        print("support folder:", ModelStore.supportDir.path)
+        send(["cmd": "hello"])
+        guard wait(for: "hello", timeout: 10) != nil else { return check(false, "hello") }
+        for (i, t) in sizes.enumerated() {
+            let spec = ModelStore.spec(t)
+            print("\(t.name): \(spec.files.count) file(s), \(String(format: "%.2f GB", Double(spec.bytes) / 1e9))")
+            forget()
+            let t0 = Date()
+            if i == 0 {
+                send(["cmd": "setupStart", "tier": t.rawValue])
+                check(wait(for: "setup", timeout: 3600) { $0["phase"] as? String == "ready" } != nil, "downloaded from the setup screen and checked")
+                send(["cmd": "load"])
+            } else {
+                send(["cmd": "useTier", "tier": t.rawValue])
+                let done = wait(for: "modelSwitch", timeout: 3600) { ["done", "error"].contains($0["phase"] as? String ?? "") }
+                check(done?["phase"] as? String == "done" && done?["name"] as? String == t.name, "switched in Settings: \(done?["message"] ?? done?["name"] ?? "no answer")")
+            }
+            print(String(format: "   %.0f s", Date().timeIntervalSince(t0)))
+            let loaded = wait(for: "loaded", timeout: 300)
+            check(loaded != nil, "loads")
+            let names = spec.files.map(\.name)
+            check(files() == (names + ["Minimum Voice.bin", "model.json"]).sorted().joined(separator: ", "), "only this size is on disk: \(files())")
+            let reply = ask("What is 17 times 3? Answer with the number.")
+            let thought = reply.contains("</think>")
+            check(reply.contains("51"), "answers: \(reply.suffix(80).replacingOccurrences(of: "\n", with: " "))")
+            check(thought == spec.thinks, "thinks: \(thought), as its entry says (\(spec.thinks))")
+        }
+        print(failures == 0 ? "all checks passed" : "\(failures) check(s) failed")
+    }
+
     private static func run(_ minimumBack: Bool) {
         mm_backend_init()
         Thread.sleep(forTimeInterval: 1.5)
@@ -85,7 +127,7 @@ enum ControllerTest {
         print("1. first launch")
         send(["cmd": "hello"])
         let hello = wait(for: "hello", timeout: 10)
-        check(hello?["model"] as? String == "Minimum 1.0" && hello?["custom"] as? Bool == false && hello?["thinking"] as? Bool == true, "hello says Minimum 1.0, thinking")
+        check(hello?["model"] as? String == "Minimum 1.0 S" && hello?["tier"] as? String == "S" && hello?["custom"] as? Bool == false && hello?["thinking"] as? Bool == true, "hello says Minimum 1.0 S, thinking")
         check((hello?["setup"] as? [String: Any])?["phase"] as? String == "needed", "setup is needed")
 
         print("2. links that can't be used")
@@ -119,7 +161,7 @@ enum ControllerTest {
         send(["cmd": "settings"])
         let s = wait(for: "settings", timeout: 5)
         check(s?["custom"] as? Bool == true && s?["modelName"] as? String == "SmolLM2 135M Instruct" && s?["repo"] as? String == "bartowski/SmolLM2-135M-Instruct-GGUF", "settings name the model and its repository")
-        check(s?["minimumBytes"] as? Int64 == 2_631_774_272 && s?["modelReady"] as? Bool == true, "settings know Minimum 1.0's size and that this is ready")
+        check(((s?["tiers"] as? [[String: Any]])?.first { $0["id"] as? String == "S" }?["bytes"] as? Int64) == 2_631_774_272 && s?["modelReady"] as? Bool == true, "settings know Minimum 1.0 S's size and that this is ready")
 
         print("6. replacing it with another model in Settings (one that thinks)")
         let found2 = find("unsloth/Qwen3-0.6B-GGUF")
@@ -141,11 +183,11 @@ enum ControllerTest {
         if minimumBack {
             print("7. back to Minimum 1.0 (downloads 2.6 GB)")
             forget()
-            send(["cmd": "useMinimum"])
+            send(["cmd": "useTier", "tier": "S"])
             check(wait(for: "modelSwitch", timeout: 30) { $0["phase"] as? String == "downloading" } != nil, "downloads Minimum 1.0")
             let back = wait(for: "modelSwitch", timeout: 1500) { $0["phase"] as? String == "done" }
-            check(back?["name"] as? String == "Minimum 1.0", "switch done: \(back?["name"] ?? "?")")
-            check(files().contains("Qwen3") == false && files().contains("Minimum 1.0.gguf"), "the model it replaced is deleted: \(files())")
+            check(back?["name"] as? String == "Minimum 1.0 S", "switch done: \(back?["name"] ?? "?")")
+            check(files().contains("Qwen3") == false && files().contains("Minimum 1.0 S.gguf"), "the model it replaced is deleted: \(files())")
             check(wait(for: "loaded", timeout: 60) != nil, "Minimum 1.0 loads")
             let ours = ask("What is 17 times 3?")
             check(ours.contains("</think>") && ours.contains("We need to"), "Minimum 1.0 thinks the way it always has: \(ours.prefix(60).replacingOccurrences(of: "\n", with: " "))")
@@ -181,6 +223,34 @@ enum ControllerTest {
               "at the next launch the finished file goes and the partial download stays")
         try? FileManager.default.removeItem(at: partial)
         try? FileManager.default.removeItem(at: url)
+
+        print("11. an install from before the sizes (1.0, 1.1)")
+        let old = Data(#"{"file":"Minimum 1.0.gguf","kind":"minimum","name":"Minimum 1.0","thinking":true}"#.utf8)
+        let read = try? JSONDecoder().decode(ModelStore.Choice.self, from: old)
+        check(read?.tier == .s && read?.file == "Minimum 1.0 S.gguf" && read?.name == "Minimum 1.0 S", "its model.json reads as Minimum 1.0 S")
+        // A stand-in for the 2.6 GB file under its old name (sparse, so it takes no space), with its fingerprint record.
+        let sFile = ModelStore.minimumFile
+        let legacy = ModelStore.File(name: "Minimum 1.0.gguf", remote: sFile.remote, repo: sFile.repo, commit: sFile.commit, bytes: sFile.bytes, sha256: sFile.sha256)
+        FileManager.default.createFile(atPath: ModelStore.path(legacy).path, contents: nil)
+        if let h = try? FileHandle(forWritingTo: ModelStore.path(legacy)) { try? h.truncate(atOffset: UInt64(sFile.bytes)); try? h.close() }
+        ModelStore.markVerified(legacy)
+        ModelStore.setActive(read ?? .minimum)
+        ModelStore.migrateLegacyNames()
+        check(files() == "Minimum 1.0 S.gguf, model.json" && ModelStore.isVerified(sFile), "the file is renamed and stays verified, no download: \(files())")
+        ModelStore.remove(sFile)
+        try? FileManager.default.removeItem(at: url)
+        let gb = { (n: UInt64) in n << 30 }
+        let ladder: [(UInt64, ModelStore.Tier)] = [(8, .t), (16, .s), (18, .s), (24, .m), (32, .l), (36, .l), (48, .l), (64, .l), (96, .l), (128, .xl), (192, .xl)]
+        let wrong = ladder.filter { ModelStore.suggestedTier(memory: gb($0.0)) != $0.1 }
+        check(wrong.isEmpty, "suggested sizes with room to spare: T 8, S 16, M 24, L 32–96, XL 128 GB\(wrong.isEmpty ? "" : " (wrong at \(wrong.map(\.0)))")")
+        let reach: [(UInt64, String)] = [(8, "T S"), (16, "T S M"), (24, "T S M L"), (32, "T S M L"), (36, "T S M L"), (48, "T S M L XL"), (64, "T S M L XL"), (96, "T S M L XL"), (128, "T S M L XL")]
+        let off = reach.filter { r in ModelStore.Tier.allCases.filter { ModelStore.allowed($0, memory: gb(r.0)) }.map(\.rawValue).joined(separator: " ") != r.1 }
+        check(off.isEmpty, "choosable: the suggested size and one up, at most half the memory (8 GB: T S; 24 GB: up to L); every size from 48 GB\(off.isEmpty ? "" : " (wrong at \(off.map(\.0)))")")
+        check(ModelStore.Tier.allCases.map(\.rawValue) == ["T", "S", "M", "L", "XL"] && ModelStore.Tier.t.fileName == "Minimum 1.0 T.gguf", "five sizes, smallest first, named by size")
+        check(ModelStore.spec(.xl).files.map(\.name) == ["Minimum 1.0 XL-00001-of-00002.gguf", "Minimum 1.0 XL-00002-of-00002.gguf"]
+              && ModelStore.Choice.builtIn(.xl)?.bytes == 35_430_220_256, "XL is kept in two parts llama.cpp can find, 35.4 GB in all")
+        let m = ModelStore.spec(.m).file == nil ? ModelStore.Tier.s : .m
+        check(ModelStore.suggestedTier(memory: gb(24)) == m, "a 24 GB Mac is offered \(m.rawValue)")
 
         print(failures == 0 ? "all checks passed" : "\(failures) check(s) failed")
     }

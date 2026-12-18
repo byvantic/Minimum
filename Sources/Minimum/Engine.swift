@@ -7,12 +7,10 @@ final class Engine {
 
     enum State: String { case unloaded, loading, loaded, unloading }
 
-    /// The names Minimum 1.0 and the speech model are kept under on this Mac (see ModelStore for where they come
-    /// from). A model the person chose themselves keeps the name it was published under.
-    static let modelFile = "Minimum 1.0.gguf"
+    /// The name of the speech model on this Mac, and of the Minimum 1.0 family; each size of it is kept as
+    /// "Minimum 1.0 S.gguf" and so on (see ModelStore.Tier). A model the person chose keeps the name it was published under.
     static let speechFile = "Minimum Voice.bin"
     static let modelName = "Minimum 1.0"
-    static let quant = "Q4_K_S"
     /// The context window the model is loaded with (one place, used by `hello` and `mm_load`).
     static let contextTokens = 16384
 
@@ -105,8 +103,7 @@ final class Engine {
         llmQueue.async {
             self.withActivity("Loading the model") {
                 let t0 = Date()
-                let file = ModelStore.activeFile
-                guard let path = ModelStore.verifiedPath(named: file.name) else {
+                guard let path = ModelStore.activeModelPath else {
                     self.set(.unloaded)
                     completion(.failure(EngineError("The model hasn't been downloaded yet.")))
                     return

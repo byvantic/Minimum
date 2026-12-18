@@ -51,7 +51,7 @@ enum ByoTest {
         guard let pick = wanted.flatMap({ w in r.files.first { $0.path == w || $0.fileName.localizedCaseInsensitiveContains(w) } })
                 ?? (wanted == nil ? (r.named ?? suggested ?? r.files.first) : nil) else { print("no file matches \(wanted ?? "")"); return }
         if HuggingFace.fit(bytes: pick.bytes) == .refuse { print("refused: \(HuggingFace.note(for: .refuse, bytes: pick.bytes) ?? "too large")"); return }
-        let choice = HuggingFace.choice(pick, in: r, avoiding: [ModelStore.activeFile.name, Engine.modelFile, Engine.speechFile])
+        let choice = HuggingFace.choice(pick, in: r, avoiding: [ModelStore.activeFile.name, Engine.speechFile] + ModelStore.tierFileNames)
         print("choosing \(pick.path) as \"\(choice.name)\" (saved as \(choice.file))")
 
         // 3. Download, fingerprint, check, swap in.
@@ -85,7 +85,7 @@ enum ByoTest {
         sem.wait()
         guard case .success(let secs) = loaded else { if case .failure(let e) = loaded { print("load failed: \(e.localizedDescription)") }; return }
         print(String(format: "loaded in %.1f s · context %d · thinks: %@", secs, engine.contextSize, engine.thinks ? "yes" : "no"))
-        let level = ThinkingLevel(value(after: "--level") ?? "balanced", thinks: engine.thinks, steered: ModelStore.active.kind == .minimum)
+        let level = ThinkingLevel(value(after: "--level") ?? "balanced", thinks: engine.thinks, steered: ModelStore.active.steered)
         let question = value(after: "--ask") ?? "In one short sentence, what is a minimum?"
         let lock = NSLock()
         var shown = ""

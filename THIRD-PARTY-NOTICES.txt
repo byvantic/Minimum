@@ -5,13 +5,41 @@ Minimum includes the software below. Each is used under its own licence, reprodu
 The models are not part of this repository or the app download. Minimum downloads them from
 their publishers on first launch, unchanged, and renames them on the user's Mac:
 
-  Minimum 1.0    DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic.Q4_K_S.gguf
+  Minimum 1.0 T  Huihui-Qwen3.5-2B-abliterated.Q4_K_S.gguf
+                 https://huggingface.co/mradermacher/Huihui-Qwen3.5-2B-abliterated-GGUF
+                 Quantisation by mradermacher of
+                 https://huggingface.co/huihui-ai/Huihui-Qwen3.5-2B-abliterated,
+                 an abliterated version of https://huggingface.co/Qwen/Qwen3.5-2B by Qwen.
+                 Licence: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+
+  Minimum 1.0 S  DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic.Q4_K_S.gguf
                  https://huggingface.co/mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF
                  Quantisation by mradermacher of
                  https://huggingface.co/xtools-at/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic,
                  a decensored version of https://huggingface.co/Jackrong/DeepSeek-V4-Pro-Qwen3.5-4B,
                  built on Qwen3.5 4B. Licence: Apache License 2.0
                  (https://www.apache.org/licenses/LICENSE-2.0).
+
+  Minimum 1.0 M  DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic.Q4_K_S.gguf
+                 https://huggingface.co/mradermacher/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-GGUF
+                 Quantisation by mradermacher of
+                 https://huggingface.co/xtools-at/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic,
+                 a decensored version of https://huggingface.co/Jackrong/DeepSeek-V4-Pro-Qwen3.5-9B,
+                 built on Qwen3.5 9B. Licence: Apache License 2.0
+                 (https://www.apache.org/licenses/LICENSE-2.0).
+
+  Minimum 1.0 L  Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf
+                 https://huggingface.co/HauhauCS/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced
+                 By HauhauCS, an uncensored version of https://huggingface.co/google/gemma-4-12B-it
+                 by Google. Licence: as listed by its publisher ("gemma"); Google publishes
+                 Gemma 4 under the Apache License 2.0.
+
+  Minimum 1.0 XL Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf and -00002-of-00002.gguf
+                 https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF
+                 By AtomicChat, an uncensored version of https://huggingface.co/Qwen/Qwen4-35B-A3B
+                 by Qwen. Licence: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+
+  Only the size the user chooses is downloaded.
 
   Minimum Voice  ggml-base.en-q5_1.bin
                  https://huggingface.co/ggerganov/whisper.cpp

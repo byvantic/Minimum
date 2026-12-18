@@ -173,9 +173,26 @@ What goes out when the globe is on is listed under [Privacy](#privacy).
 
 ## First launch
 
-Minimum itself is a small download. The first time it opens, it fetches the **Minimum 1.0** model,
-once: 2.69 GB, with the live speed and time left on screen. You can pause and pick up where you left
-off, even after a restart, and every file is checked against its fingerprint before Minimum uses it.
+Minimum itself is a small download. The first time it opens, it fetches a **Minimum 1.0** model, once,
+with the live speed and time left on screen. You can pause and pick up where you left off, even after a
+restart, and every file is checked against its fingerprint before Minimum uses it.
+
+Minimum 1.0 comes in five sizes. Minimum looks at how much memory your Mac has and recommends the
+largest size that leaves plenty of room for everything else you have open; you can choose another
+before you download, or switch later in Settings.
+
+| Size | Download | Recommended for | |
+| --- | --- | --- | --- |
+| **T** (tiny) | 1.21 GB | 8 GB Macs | Thinks before answering |
+| **S** (small) | 2.63 GB | 16 GB | Thinks before answering |
+| **M** (medium) | 5.49 GB | 24 GB | Thinks before answering |
+| **L** (large) | 7.38 GB | 32 GB to 96 GB | Answers directly, at a set response style |
+| **XL** | 35.43 GB | 128 GB or more | Thinks before answering |
+
+You can choose the recommended size, any smaller one, or the one above it, as long as that size
+takes no more than half your Mac's memory; with 48 GB or more you can choose any size. Bigger sizes
+are greyed out. On an 8 GB Mac, for example, T is recommended and S can be chosen too. Minimum Voice
+(60 MB) comes with the first download.
 
 <p align="center">
   <img src="docs/screenshots/download.png" alt="Downloading the Minimum 1.0 model" width="920">
@@ -209,7 +226,7 @@ Either way:
 Settings, the new model downloads beside the current one, which keeps working meanwhile. Once the download is complete, checked and found to run,
 Minimum swaps them, deletes the old one and loads the new one. A reply that's being written finishes
 first, and **Cancel** keeps what has downloaded so far. Your conversations are kept. To go back, choose
-**Use Minimum 1.0** in Settings, which downloads it again (2.63 GB). Dictation carries on with Minimum
+**Use Minimum 1.0** in Settings and pick a size, which downloads it again. Dictation carries on with Minimum
 Voice, which is downloaded alongside your model at first launch.
 
 ### Will it fit?
@@ -257,12 +274,14 @@ before you use it.
 Open Settings with the gear at the bottom left, or press <kbd>⌘</kbd> <kbd>,</kbd>.
 
 - **The model**: which model you're using and how much space it takes, with **Show in Finder**.
+- **Model size**: switch to another size of Minimum 1.0. The recommended one for your Mac is marked, and
+  you hold to confirm. The new size downloads while the current one keeps working, then replaces it.
 - **Load when Minimum opens**: have the model ready the moment the app starts, or leave it off and
   it loads with your first question.
 - **Use a different model**: paste a Hugging Face link and hold to switch (see
   [Use your own model](#use-your-own-model)). While you're running your own model, **Use Minimum 1.0**
-  switches back.
-- **Delete the model** to free its space (2.69 GB for Minimum 1.0) without removing the app. Your
+  switches back to whichever size you pick.
+- **Delete the model** to free its space without removing the app. Your
   conversations are kept, and Minimum offers to download the model again next time.
 - **Updates**: check now, or let Minimum check once a day.
 
@@ -391,7 +410,7 @@ will open the page for you. See <a href="#web-access">Web access</a>.
 <summary><b>Can I use my own model?</b></summary>
 <br>
 Yes. Paste a Hugging Face link under <b>Use your own model</b> at first launch, or in Settings under
-<b>Use a different model</b>. It has to be a public model with a single GGUF file, and Minimum keeps
+<b>Use a different model</b>. It has to be a public model in a single GGUF file, and Minimum keeps
 one model at a time: choosing another replaces the one you have, and you can switch back to Minimum 1.0
 in Settings. A model you choose carries its own licence. See
 <a href="#use-your-own-model">Use your own model</a>.
@@ -400,8 +419,9 @@ in Settings. A model you choose carries its own licence. See
 <details>
 <summary><b>Why does it need Apple silicon and 8 GB of memory?</b></summary>
 <br>
-Minimum 1.0 is about 2.7 GB and runs on the GPU built into M-series chips, which shares the Mac's
-unified memory. 8 GB leaves room for the model, the conversation and your other apps. Intel Macs
+Minimum 1.0 runs on the GPU built into M-series chips, which shares the Mac's unified memory. Its
+smaller sizes (T is 1.2 GB, S 2.6 GB) leave an 8 GB Mac room for the conversation and your other apps;
+the bigger sizes need more memory, as in the table under <a href="#first-launch">First launch</a>. Intel Macs
 don't have that GPU and memory design, so Minimum doesn't run on them.
 </details>
 
@@ -416,15 +436,16 @@ from the start.
 <details>
 <summary><b>Can I free up space without uninstalling?</b></summary>
 <br>
-Yes. Open Settings and hold <b>Delete model</b>. That frees the model's space (2.69 GB for Minimum 1.0)
+Yes. Open Settings and hold <b>Delete model</b>. That frees the model's space (2.63 GB for Minimum 1.0 S)
 and keeps your conversations. Minimum offers to download it again when you next need it.
 </details>
 
 <details>
-<summary><b>Which model is Minimum 1.0?</b></summary>
+<summary><b>Which models are Minimum 1.0?</b></summary>
 <br>
-An open 4-billion-parameter reasoning model built on Qwen3.5 4B. See <a href="#built-with">Built with</a>
-for exactly which one, who made it and its licence.
+Five open models: T is built on Qwen3.5 2B, S on Qwen3.5 4B, M on Qwen3.5 9B, L on Gemma 4 12B and XL
+on Qwen4 35B-A3B. See <a href="#built-with">Built with</a> for exactly which ones, who made them and
+their licences.
 </details>
 
 <details>
@@ -468,12 +489,16 @@ open ~/Library/Developer/Minimum/dist/Minimum.app
 
 ### The models
 
-Minimum 1.0 and Minimum Voice are open models, downloaded from their original publishers on first
-launch and renamed on your Mac. Minimum doesn't change them.
+Minimum 1.0's five sizes and Minimum Voice are open models, downloaded from their original publishers
+(only the size you choose) and renamed on your Mac. Minimum doesn't change them.
 
 | In Minimum | Model | Licence |
 | --- | --- | --- |
-| **Minimum 1.0** | [DeepSeek V4 Pro Qwen3.5 4B Uncensored (Heretic)](https://huggingface.co/xtools-at/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic) by xtools-at, a decensored version of [Jackrong's DeepSeek V4 Pro distillation](https://huggingface.co/Jackrong/DeepSeek-V4-Pro-Qwen3.5-4B) of Qwen3.5 4B. Minimum uses the 4-bit `Q4_K_S` [GGUF build by mradermacher](https://huggingface.co/mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF). | Apache 2.0 |
+| **Minimum 1.0 T** | [Huihui Qwen3.5 2B Abliterated](https://huggingface.co/huihui-ai/Huihui-Qwen3.5-2B-abliterated) by huihui-ai, an abliterated version of [Qwen3.5 2B](https://huggingface.co/Qwen/Qwen3.5-2B) by Qwen. Minimum uses the 4-bit `Q4_K_S` [GGUF build by mradermacher](https://huggingface.co/mradermacher/Huihui-Qwen3.5-2B-abliterated-GGUF). | Apache 2.0 |
+| **Minimum 1.0 S** | [DeepSeek V4 Pro Qwen3.5 4B Uncensored (Heretic)](https://huggingface.co/xtools-at/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic) by xtools-at, a decensored version of [Jackrong's DeepSeek V4 Pro distillation](https://huggingface.co/Jackrong/DeepSeek-V4-Pro-Qwen3.5-4B) of Qwen3.5 4B. Minimum uses the 4-bit `Q4_K_S` [GGUF build by mradermacher](https://huggingface.co/mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF). | Apache 2.0 |
+| **Minimum 1.0 M** | [DeepSeek V4 Pro Qwen3.5 9B Uncensored (Heretic)](https://huggingface.co/xtools-at/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic) by xtools-at, a decensored version of [Jackrong's DeepSeek V4 Pro distillation](https://huggingface.co/Jackrong/DeepSeek-V4-Pro-Qwen3.5-9B) of Qwen3.5 9B. Minimum uses the 4-bit `Q4_K_S` [GGUF build by mradermacher](https://huggingface.co/mradermacher/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-GGUF). | Apache 2.0 |
+| **Minimum 1.0 L** | [Gemma4 12B QAT Uncensored (Balanced)](https://huggingface.co/HauhauCS/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced) by HauhauCS, an uncensored version of [Gemma 4 12B IT](https://huggingface.co/google/gemma-4-12B-it) by Google. Minimum uses HauhauCS's 4-bit `Q4_K_M` GGUF build. | Gemma, as its publisher lists it (Google's Gemma 4 is Apache 2.0) |
+| **Minimum 1.0 XL** | [Qwen4 35B-A3B Uncensored](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF) by AtomicChat, an uncensored version of [Qwen4 35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) by Qwen. Minimum uses AtomicChat's 4-bit `IQ4_XS` GGUF build, published in two parts. | Apache 2.0 |
 | **Minimum Voice** | [Whisper base.en](https://github.com/openai/whisper) by OpenAI, in the 5-bit `q5_1` [ggml build](https://huggingface.co/ggerganov/whisper.cpp) from whisper.cpp. | MIT |
 
 Each file is pinned to an exact version and checked against its SHA-256 fingerprint before Minimum

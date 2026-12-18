@@ -10,11 +10,17 @@ export type ThinkingLevel = 'instant' | 'balanced' | 'ultra'
 export type SetupPhase = 'needed' | 'downloading' | 'verifying' | 'ready' | 'error'
 /** Settings page: what the native side knows. Bytes for sizes; `lastCheck` in ms since 1970. `repo` is set only for a model the person chose. */
 export type SettingsInfo = { version: string; build: string; modelReady: boolean; modelBytes: number; free: number
-  modelName: string; quant: string; custom: boolean; repo?: string; minimumBytes: number
+  modelName: string; quant: string; custom: boolean; repo?: string; tier: TierId | ''; tiers: TierInfo[]; memory: number
   loadAtLaunch: boolean; autoUpdates: boolean; canUpdate: boolean; lastCheck?: number }
 /** `model` is the name of the model being downloaded; `custom` is true when the person chose it. A `message` can come with `needed` too. */
 export type SetupState = { phase: SetupPhase; done: number; total: number; free: number; speed?: number; eta?: number; message?: string
-  model?: string; custom?: boolean }
+  model?: string; custom?: boolean; tier?: TierId | ''; tiers?: TierInfo[]; memory?: number }
+
+export type TierId = 'T' | 'S' | 'M' | 'L' | 'XL'
+/** A size of Minimum 1.0. A size with no model yet (`available` false) has no `bytes`. `download` adds the speech model
+ *  when the setup screen would fetch it too. `suggested` is the size that suits this Mac's memory. */
+export type TierInfo = { id: TierId; name: string; blurb: string; available: boolean; suggested: boolean; active: boolean
+  bytes?: number; download?: number; fit?: 'ok' | 'tight' | 'refuse'; note?: string }
 
 /** One file of a Hugging Face repository that can be chosen. `note` is why it is a squeeze or refused ('' when it is fine). */
 export type ModelFileInfo = { path: string; name: string; bytes: number; quant: string; fit: 'ok' | 'tight' | 'refuse'; note: string; recommended: boolean }
@@ -26,8 +32,8 @@ export type SwitchState = { phase: SwitchPhase; name: string; done?: number; tot
 export type LookupTool = 'web_search' | 'fetch_page'
 
 export type NativeEvent =
-  | { type: 'hello'; llm: LlmState; model: string; quant: string; modelBytes: number; context: number; setup: SetupState; custom: boolean; thinking: boolean }
-  | { type: 'model'; model: string; quant: string; modelBytes: number; custom: boolean; thinking: boolean }
+  | { type: 'hello'; llm: LlmState; model: string; quant: string; modelBytes: number; context: number; setup: SetupState; custom: boolean; thinking: boolean; tier: TierId | '' }
+  | { type: 'model'; model: string; quant: string; modelBytes: number; custom: boolean; thinking: boolean; tier: TierId | '' }
   | { type: 'modelFound'; ok: true; link: string; repo: string; files: ModelFileInfo[] }
   | { type: 'modelFound'; ok: false; link: string; message: string }
   | { type: 'modelRefused'; message: string }
@@ -56,11 +62,11 @@ export type Command =
   | { cmd: 'drag' }
   | { cmd: 'zoom' }
   | { cmd: 'load' }
-  | { cmd: 'setupStart' }
+  | { cmd: 'setupStart'; tier?: TierId }
   | { cmd: 'setupPause' }
   | { cmd: 'findModel'; link: string }
   | { cmd: 'useModel'; path: string }
-  | { cmd: 'useMinimum' }
+  | { cmd: 'useTier'; tier: TierId }
   | { cmd: 'cancelSwitch' }
   | { cmd: 'settings' }
   | { cmd: 'setLoadAtLaunch'; on: boolean }
@@ -111,25 +117,47 @@ export function send(c: Command) {
 // ---- Design-time stand-in so the interface can be previewed outside the app ----
 let mockState: LlmState = 'unloaded'
 // Preview the setup screen in a browser with ?setup in the address.
-const MINIMUM_TOTAL = 2691495283
+const VOICE = 59721011
+// Preview sizes, the real ones (?soon shows every size but S as not available yet).
+const MOCK_TIERS: { id: TierId; bytes: number; blurb: string }[] = [
+  { id: 'T', bytes: 1207730624, blurb: 'The smallest and quickest. Suits 8 GB Macs.' },
+  { id: 'S', bytes: 2631774272, blurb: 'Quick and light. Suits 16 GB Macs.' },
+  { id: 'M', bytes: 5488555872, blurb: 'Sharper answers. Suits 24 GB Macs.' },
+  { id: 'L', bytes: 7381381760, blurb: 'More capable still. Suits 32 GB Macs and up.' },
+  { id: 'XL', bytes: 35430220256, blurb: 'The most capable. Suits 128 GB Macs and up.' },
+]
+const mockSoon = new URLSearchParams(location.search).has('soon')
+const MOCK_MEMORY = 24 * 2 ** 30
+let mockTier: TierId = 'S'
+const tierBytes = (t: TierId) => MOCK_TIERS.find((x) => x.id === t)!.bytes
+const MINIMUM_TOTAL = tierBytes('S') + VOICE
 let MOCK_TOTAL = MINIMUM_TOTAL
 let mockDone = new URLSearchParams(location.search).has('setup') ? 0 : MOCK_TOTAL
 let mockTimer = 0
 // The model the preview pretends is installed; "own" is what a link such as huggingface.co/owner/model turns it into.
 let mockOwn = false
 let mockFound: ModelFileInfo[] = []
-const mockName = () => (mockOwn ? 'Qwen3 0.6B' : 'Minimum 1.0')
+const mockName = () => (mockOwn ? 'Qwen3 0.6B' : `Minimum 1.0 ${mockTier}`)
+const mockTiers = (): TierInfo[] => MOCK_TIERS.map((t) => {
+  const available = !mockSoon || t.id === 'S'
+  // As on a 24 GB Mac: M is suggested, so T to L can be chosen and XL can't.
+  const fit: 'ok' | 'refuse' = t.id === 'XL' ? 'refuse' : 'ok'
+  return { id: t.id, name: `Minimum 1.0 ${t.id}`, blurb: t.blurb, available, suggested: mockSoon ? t.id === 'S' : t.id === 'M',
+    active: !mockOwn && mockTier === t.id, ...(available ? { bytes: t.bytes, download: t.bytes + (mockDone >= MOCK_TOTAL ? 0 : VOICE), fit,
+      note: fit === 'refuse' ? "Too large for this Mac's 24 GB of memory." : '' } : {}) }
+})
 const mockSetup = (phase: SetupPhase, extra: Partial<SetupState> = {}): SetupState =>
-  ({ phase, done: mockDone, total: MOCK_TOTAL, free: 412e9, model: mockName(), custom: mockOwn, ...extra })
+  ({ phase, done: mockDone, total: MOCK_TOTAL, free: 412e9, model: mockName(), custom: mockOwn, tier: mockOwn ? '' : mockTier,
+    tiers: mockTiers(), memory: MOCK_MEMORY, ...extra })
 const mockModel = (): NativeEvent => ({ type: 'model', model: mockName(), quant: mockOwn ? 'Q4_K_M' : 'Q4_K_S',
-  modelBytes: mockOwn ? 396705472 : 2631774272, custom: mockOwn, thinking: true })
+  modelBytes: mockOwn ? 396705472 : tierBytes(mockTier), custom: mockOwn, thinking: true, tier: mockOwn ? '' : mockTier })
 let mockRun: { id: string; start: number; timers: number[]; marks: number[] } | null = null
 function emit(e: NativeEvent, ms = 0): number { return window.setTimeout(() => window.__minimum!.receive(e), ms) }
 function mock(c: Command) {
   switch (c.cmd) {
     case 'hello':
-      emit({ type: 'hello', llm: mockState, model: mockName(), quant: mockOwn ? 'Q4_K_M' : 'Q4_K_S', modelBytes: mockOwn ? 396705472 : 2631774272,
-        context: 16384, custom: mockOwn, thinking: true, setup: mockSetup(mockDone >= MOCK_TOTAL ? 'ready' : 'needed') }, 50)
+      emit({ type: 'hello', llm: mockState, model: mockName(), quant: mockOwn ? 'Q4_K_M' : 'Q4_K_S', modelBytes: mockOwn ? 396705472 : tierBytes(mockTier),
+        context: 16384, custom: mockOwn, thinking: true, tier: mockOwn ? '' : mockTier, setup: mockSetup(mockDone >= MOCK_TOTAL ? 'ready' : 'needed') }, 50)
       break
     case 'findModel': {
       // Preview words: "gated", "empty" and "missing" fail the way the real lookups do; anything else finds three files.
@@ -148,13 +176,14 @@ function mock(c: Command) {
       break
     }
     case 'useModel':
-    case 'useMinimum': {
-      const toMinimum = c.cmd === 'useMinimum'
-      const bytes = toMinimum ? MINIMUM_TOTAL : (mockFound.find((f) => f.path === (c as { path: string }).path)?.bytes ?? 396705472) + 59.7e6
-      const name = toMinimum ? 'Minimum 1.0' : 'Qwen3 0.6B'
+    case 'useTier': {
+      const toMinimum = c.cmd === 'useTier'
+      const tier = c.cmd === 'useTier' ? c.tier : mockTier
+      const bytes = (toMinimum ? tierBytes(tier) : (mockFound.find((f) => f.path === (c as { path: string }).path)?.bytes ?? 396705472)) + VOICE
+      const name = toMinimum ? `Minimum 1.0 ${tier}` : 'Qwen3 0.6B'
       if (mockDone < MOCK_TOTAL) {
         // The setup screen: nothing is installed, so the choice is made at once and the download starts.
-        mockOwn = !toMinimum; MOCK_TOTAL = bytes; mockDone = 0
+        mockOwn = !toMinimum; mockTier = tier; MOCK_TOTAL = bytes; mockDone = 0
         emit(mockModel()); emit({ type: 'setup', ...mockSetup('needed') })
         if (!toMinimum) send({ cmd: 'setupStart' })
         break
@@ -169,7 +198,7 @@ function mock(c: Command) {
         window.__minimum!.receive({ type: 'modelSwitch', phase: 'checking', name })
         emit({ type: 'modelSwitch', phase: 'swapping', name }, 700)
         window.setTimeout(() => {
-          mockOwn = !toMinimum; MOCK_TOTAL = bytes; mockDone = bytes
+          mockOwn = !toMinimum; mockTier = tier; MOCK_TOTAL = bytes; mockDone = bytes
           window.__minimum!.receive(mockModel())
           window.__minimum!.receive({ type: 'modelSwitch', phase: 'done', name })
         }, 1400)
@@ -181,6 +210,7 @@ function mock(c: Command) {
       emit({ type: 'modelSwitch', phase: 'idle', name: mockName() })
       break
     case 'setupStart':
+      if (c.tier && c.tier !== mockTier) { mockOwn = false; mockTier = c.tier; MOCK_TOTAL = tierBytes(c.tier) + VOICE; mockDone = 0; emit(mockModel()) }
       clearInterval(mockTimer)
       mockTimer = window.setInterval(() => {
         mockDone = Math.min(MOCK_TOTAL, mockDone + 9.6e6 + Math.random() * 2e6)
@@ -195,7 +225,8 @@ function mock(c: Command) {
       break
     case 'settings':
       emit({ type: 'settings', version: '1.0.1', build: '3', modelReady: mockDone >= MOCK_TOTAL, modelBytes: mockDone, free: 412e9,
-        modelName: mockName(), quant: mockOwn ? 'Q4_K_M' : 'Q4_K_S', custom: mockOwn, repo: mockOwn ? 'unsloth/Qwen3-0.6B-GGUF' : undefined, minimumBytes: 2631774272,
+        modelName: mockName(), quant: mockOwn ? 'Q4_K_M' : 'Q4_K_S', custom: mockOwn, repo: mockOwn ? 'unsloth/Qwen3-0.6B-GGUF' : undefined,
+        tier: mockOwn ? '' : mockTier, tiers: mockTiers(), memory: MOCK_MEMORY,
         loadAtLaunch: localStorage.getItem('mock.loadAtLaunch') === '1', autoUpdates: true, canUpdate: true, lastCheck: Date.now() - 3.6e6 }, 30)
       break
     case 'setLoadAtLaunch': localStorage.setItem('mock.loadAtLaunch', c.on ? '1' : '0'); break

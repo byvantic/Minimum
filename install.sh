@@ -75,4 +75,4 @@ step "Opening it"
 open "$DEST"
 
 printf '\n%s✓ Minimum is installed in %s.%s\n' "$bold" "$APPS" "$off"
-printf '%s  On first launch it downloads the Minimum 1.0 model (2.69 GB) once. After that it runs offline.%s\n\n' "$dim" "$off"
+printf '%s  On first launch it downloads Minimum 1.0 once, in the size that suits this Mac (1.2 GB to 35 GB). After that it runs offline.%s\n\n' "$dim" "$off"

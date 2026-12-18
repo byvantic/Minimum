@@ -247,6 +247,12 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         case "deleteModel":
             deleteModel()
         case "setupStart":
+            // The setup screen names the size it is downloading; a different one is chosen first.
+            if let t = (body["tier"] as? String).flatMap(ModelStore.Tier.init(rawValue:)), ModelStore.active.tier != t {
+                guard let c = ModelStore.Choice.builtIn(t) else { return emit("modelRefused", ["message": "\(t.name) isn't available yet."]) }
+                if let why = ModelStore.refusal(t) { return emit("modelRefused", ["message": why]) }
+                guard install(c, refuse: { self.emit("modelRefused", ["message": $0]) }) else { return }
+            }
             downloader.start()
         case "setupPause":
             downloader.pause()
@@ -254,8 +260,8 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             findModel(body["link"] as? String ?? "")
         case "useModel":
             useModel(path: body["path"] as? String ?? "")
-        case "useMinimum":
-            useMinimum()
+        case "useTier":
+            useTier(body["tier"] as? String ?? "S")
         case "cancelSwitch":
             switcher.cancel()
         case "load":
@@ -334,7 +340,9 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             "modelName": model.name,
             "quant": model.quant,
             "custom": model.kind == .custom,
-            "minimumBytes": ModelStore.minimumFile.bytes,
+            "tier": model.tier?.rawValue ?? "",
+            "tiers": tierList(),
+            "memory": ModelStore.memory,
             "loadAtLaunch": UserDefaults.standard.bool(forKey: Self.loadAtLaunchKey),
             "autoUpdates": updater?.automaticallyChecksForUpdates ?? false,
             "canUpdate": updater != nil,
@@ -348,7 +356,7 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     /// and sends the interface back to the setup screen. The app and the conversations stay.
     private func deleteModel() {
         downloader.pause()
-        if let t = switcher.target { switcher.cancel(); ModelStore.remove(t.asFile) }
+        if let t = switcher.target { switcher.cancel(); ModelStore.remove(t) }
         stopRecordingIfNeeded()
         engine.unload { [weak self] in
             ModelStore.files.forEach(ModelStore.remove)
@@ -370,7 +378,8 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         let vetting = ready && model.kind == .custom && model.thinking == nil
         return ["phase": phase ?? (vetting ? "verifying" : ready ? "ready" : downloader.running ? "downloading" : "needed"),
                 "done": ModelStore.bytesOnDisk, "total": ModelStore.totalBytes, "free": ModelStore.freeBytes,
-                "model": model.name, "custom": model.kind == .custom]
+                "model": model.name, "custom": model.kind == .custom,
+                "tier": model.tier?.rawValue ?? "", "tiers": tierList(), "memory": ModelStore.memory]
     }
 
     /// Model files of the right size that have no fingerprint record yet (copied in by hand, or the record
@@ -463,7 +472,7 @@ final class WebController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             return (r, c)
         }
         // Thinking level from the prompt bar. Instant skips thinking; Ultra may think four times longer.
-        let level = ThinkingLevel(body["thinking"] as? String, thinks: engine.thinks, steered: ModelStore.active.kind == .minimum)
+        let level = ThinkingLevel(body["thinking"] as? String, thinks: engine.thinks, steered: ModelStore.active.steered)
         // The globe on this message: the model may search and open pages for this reply only.
         let web = body["web"] as? Bool ?? false
 
@@ -552,7 +561,28 @@ extension WebController {
     /// What the interface shows about the model that is active: its name, rounding, size and whether it thinks.
     fileprivate func modelInfo() -> [String: Any] {
         let m = ModelStore.active
-        return ["model": m.name, "quant": m.quant, "modelBytes": m.bytes, "custom": m.kind == .custom, "thinking": m.thinks]
+        return ["model": m.name, "quant": m.quant, "modelBytes": m.bytes, "custom": m.kind == .custom, "thinking": m.thinks,
+                "tier": m.tier?.rawValue ?? ""]
+    }
+
+    /// Minimum 1.0's sizes as the setup screen and Settings list them. `download` is what choosing one on the
+    /// setup screen fetches (the speech model too, unless it is already here); `fit` and `note` say how it suits this Mac.
+    fileprivate func tierList() -> [[String: Any]] {
+        let suggested = ModelStore.suggestedTier()
+        let active = ModelStore.active
+        let speech = ModelStore.isVerified(ModelStore.speechFile) ? 0 : ModelStore.speechFile.bytes
+        return ModelStore.tiers.map { s in
+            var t: [String: Any] = ["id": s.tier.rawValue, "name": s.tier.name, "blurb": s.blurb, "available": s.file != nil,
+                                    "suggested": s.tier == suggested, "active": active.tier == s.tier]
+            if !s.files.isEmpty {
+                let refusal = ModelStore.refusal(s.tier)
+                t["bytes"] = s.bytes
+                t["download"] = s.bytes + speech
+                t["fit"] = refusal == nil ? "ok" : "refuse"
+                t["note"] = refusal ?? ""
+            }
+            return t
+        }
     }
 
     /// After a load, records whether the model really thinks, so the thinking levels follow what it is.
@@ -585,7 +615,7 @@ extension WebController {
                     ModelStore.setActive(.minimum)
                     self.emit("model", self.modelInfo())
                     var s = self.setupSnapshot("needed")
-                    s["message"] = "\(failure ?? "This model isn't supported yet.") Minimum has set it aside. Choose another model, or download Minimum 1.0."
+                    s["message"] = "\(failure ?? "This model isn't supported yet.") Minimum has set it aside. Choose another model, or download Minimum 1.0 S."
                     self.emit("setup", s)
                 }
             }
@@ -626,32 +656,40 @@ extension WebController {
         guard let r = found, let c = r.files.first(where: { $0.path == path }) else { return refuse("Find the model again, then choose a file.") }
         let fit = HuggingFace.fit(bytes: c.bytes)
         if fit == .refuse { return refuse(HuggingFace.note(for: fit, bytes: c.bytes) ?? "That model is too large for this Mac.") }
-        let choice = HuggingFace.choice(c, in: r, avoiding: [ModelStore.activeFile.name, Engine.modelFile, Engine.speechFile])
+        let choice = HuggingFace.choice(c, in: r, avoiding: [ModelStore.activeFile.name, Engine.speechFile] + ModelStore.tierFileNames)
         if choice.sha256 == ModelStore.active.sha256 { return refuse("That's the model you're already using.") }
         install(choice, refuse: refuse)
     }
 
-    /// Goes back to Minimum 1.0 after a model the person chose.
-    fileprivate func useMinimum() {
-        guard ModelStore.active.kind == .custom else { return emit("modelRefused", ["message": "You're already using Minimum 1.0."]) }
-        install(.minimum) { self.emit("modelRefused", ["message": $0]) }
+    /// Chooses a size of Minimum 1.0: in Settings it downloads beside the model in use and replaces it; on the
+    /// setup screen (after a model of the person's own) it becomes the one the download button fetches.
+    fileprivate func useTier(_ id: String) {
+        func refuse(_ m: String) { emit("modelRefused", ["message": m]) }
+        guard let t = ModelStore.Tier(rawValue: id) else { return refuse("Minimum doesn't know that size.") }
+        guard let choice = ModelStore.Choice.builtIn(t) else { return refuse("\(t.name) isn't available yet.") }
+        if ModelStore.active.tier == t { return refuse("You're already using \(t.name).") }
+        if let why = ModelStore.refusal(t) { return refuse(why) }
+        install(choice, refuse: refuse)
     }
 
-    private func install(_ choice: ModelStore.Choice, refuse: (String) -> Void) {
-        if ModelStore.isVerified(ModelStore.activeFile) {
-            if downloader.running { return refuse("Wait for the current download to finish first.") }
-            if let why = switcher.start(choice) { refuse(why) }
-            return
+    /// Returns whether the choice was made (or its switch started).
+    @discardableResult
+    private func install(_ choice: ModelStore.Choice, refuse: (String) -> Void) -> Bool {
+        if ModelStore.activeModelPath != nil {
+            if downloader.running { refuse("Wait for the current download to finish first."); return false }
+            if let why = switcher.start(choice) { refuse(why); return false }
+            return true
         }
         // Nothing is installed yet (the setup screen): the choice is made now, and the download follows.
-        if downloader.running { return refuse("Pause the download first.") }
+        if downloader.running { refuse("Pause the download first."); return false }
         let free = ModelStore.freeBytes
         let need = choice.bytes + 512 << 20
-        if free < need { return refuse(ModelSwitch.spaceMessage(need: need, free: free)) }
-        guard ModelStore.activate(choice) else { return refuse("Minimum couldn't save its settings. Check there's free space on this Mac.") }
+        if free < need { refuse(ModelSwitch.spaceMessage(need: need, free: free)); return false }
+        guard ModelStore.activate(choice) else { refuse("Minimum couldn't save its settings. Check there's free space on this Mac."); return false }
         emit("model", modelInfo())
         emit("setup", setupSnapshot("needed"))
         if choice.kind == .custom { downloader.start() }
+        return true
     }
 
     fileprivate func switchEvent(_ e: ModelSwitch.Event) {

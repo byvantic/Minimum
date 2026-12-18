@@ -32,6 +32,14 @@ enum SelfTest {
         e.shutdown()
     }
 
+    static func load(_ path: String) {
+        let (info, failure) = Engine.inspect(path)
+        print("inspect:", info.map { "ok, thinks \($0.thinks)" } ?? (failure ?? "failed"))
+        let t0 = Date()
+        let rc = mm_load(path, Int32(Engine.contextTokens))
+        print(String(format: "load: %d in %.1f s · context %d", rc, Date().timeIntervalSince(t0), mm_context_size()))
+    }
+
     static func residentMB() -> Double {
         var info = mach_task_basic_info()
         var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size) / 4

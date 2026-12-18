@@ -103,14 +103,49 @@ std::string clean_transcript(const std::string & in) {
     return text;
 }
 
-// llama_chat_apply_template only knows a fixed list of chat formats. A model whose template is missing or
-// not on that list cannot be talked to, so it is refused at load instead of failing on the first question.
+// Gemma 4 (Minimum 1.0 L) has a chat format llama_chat_apply_template doesn't know yet: every turn is
+// "<|turn>role\n...<turn|>\n", the assistant's role is "model", and with thinking off the reply opens with an
+// empty thought channel, as the model's own template writes it.
+static bool is_gemma4(const char * tmpl) {
+    return tmpl && strstr(tmpl, "<|turn>") != nullptr && strstr(tmpl, "<turn|>") != nullptr;
+}
+
+// Renders a conversation with the model's chat format, ending where the assistant's reply begins.
+// Returns false when the format is one Minimum can't write.
+static bool render_chat(const char * tmpl, const llama_chat_message * msgs, size_t n, std::string & out) {
+    if (!tmpl) return false;
+    if (is_gemma4(tmpl)) {
+        out.clear();
+        for (size_t i = 0; i < n; ++i) {
+            std::string role = msgs[i].role;
+            if (role == "assistant") role = "model";
+            else if (role != "system" && role != "user") role = "user";
+            out += "<|turn>" + role + "\n" + msgs[i].content + "<turn|>\n";
+        }
+        out += "<|turn>model\n<|channel>thought\n<channel|>";
+        return true;
+    }
+    size_t chars = 0;
+    for (size_t i = 0; i < n; ++i) chars += strlen(msgs[i].content) + 64;
+    std::vector<char> buf(chars * 2 + 1024);
+    int len = llama_chat_apply_template(tmpl, msgs, n, true, buf.data(), (int32_t)buf.size());
+    if (len > (int)buf.size()) {
+        buf.resize((size_t)len + 1);
+        len = llama_chat_apply_template(tmpl, msgs, n, true, buf.data(), (int32_t)buf.size());
+    }
+    if (len < 0) return false;
+    out.assign(buf.data(), (size_t)len);
+    return true;
+}
+
+// llama_chat_apply_template only knows a fixed list of chat formats (Minimum adds Gemma 4's). A model whose
+// template is missing or not on that list cannot be talked to, so it is refused at load instead of failing
+// on the first question.
 bool template_renders(const llama_model * model) {
     const char * tmpl = llama_model_chat_template(model, nullptr);
-    if (!tmpl) return false;
     const llama_chat_message probe[2] = { { "system", "a" }, { "user", "b" } };
-    char buf[1024];
-    return llama_chat_apply_template(tmpl, probe, 2, true, buf, (int32_t)sizeof(buf)) >= 0;
+    std::string out;
+    return render_chat(tmpl, probe, 2, out);
 }
 
 bool template_thinks(const llama_model * model) {
@@ -296,19 +331,8 @@ int32_t mm_generate(const char * const * roles, const char * const * contents, i
     for (;;) {
         // Render the conversation with the model's own chat template.
         std::vector<llama_chat_message> msgs;
-        size_t chars = 0;
-        for (int i : keep) {
-            msgs.push_back({ roles[i], contents[i] });
-            chars += strlen(contents[i]) + 64;
-        }
-        std::vector<char> buf(chars * 2 + 1024);
-        int len = llama_chat_apply_template(tmpl, msgs.data(), msgs.size(), true, buf.data(), (int32_t)buf.size());
-        if (len > (int)buf.size()) {
-            buf.resize((size_t)len + 1);
-            len = llama_chat_apply_template(tmpl, msgs.data(), msgs.size(), true, buf.data(), (int32_t)buf.size());
-        }
-        if (len < 0) { stats.stop_reason = -1; if (out) *out = stats; return -2; }
-        prompt.assign(buf.data(), (size_t)len);
+        for (int i : keep) msgs.push_back({ roles[i], contents[i] });
+        if (!render_chat(tmpl, msgs.data(), msgs.size(), prompt)) { stats.stop_reason = -1; if (out) *out = stats; return -2; }
 
         // Instant: pre-close the think block, the same way Qwen's own enable_thinking=false does.
         const size_t tail_from = prompt.size() > 32 ? prompt.size() - 32 : 0;

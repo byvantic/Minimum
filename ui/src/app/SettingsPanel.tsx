@@ -6,8 +6,10 @@ import HoldButton from '@/components/HoldButton'
 import SquishSwitch from '@/components/SquishSwitch'
 import StatusMark from '@/components/StatusMark'
 import WakeSlider from '@/components/WakeSlider'
-import { onNative, send, type SettingsInfo, type SwitchState } from '@/lib/bridge'
+import { onNative, send, type SettingsInfo, type SwitchState, type TierId } from '@/lib/bridge'
 import { ModelPicker } from './ModelPicker'
+import { TierList } from './TierList'
+import { pickable } from './tiers'
 import { quiet } from './styles'
 
 const INK = '#1C1C1E'
@@ -94,7 +96,8 @@ function SwitchProgress({ s, current }: { s: SwitchState; current: string }) {
 export function SettingsPanel({ onClose, modelName, modelSwitch, problem }: Props) {
   const [info, setInfo] = useState<SettingsInfo | null>(null)
   const [checking, setChecking] = useState(false)
-  const [open, setOpen] = useState<'none' | 'find' | 'minimum'>('none')
+  const [open, setOpen] = useState<'none' | 'find' | 'sizes'>('none')
+  const [pick, setPick] = useState<TierId | null>(null)
   const [refused, setRefused] = useState<string | null>(null)
   // A switch error from before the sheet opened has already been shown as a message; it is not shown again.
   const [earlier] = useState(modelSwitch)
@@ -158,6 +161,49 @@ export function SettingsPanel({ onClose, modelName, modelSwitch, problem }: Prop
 
           {switching && modelSwitch ? <SwitchProgress s={modelSwitch} current={name} /> : (
             <>
+              {info && info.tiers.some((t) => t.available && !t.active) && (() => {
+                // Another size to switch to: the one picked, else the one that suits this Mac, else the next that can be used.
+                const others = info.tiers.filter((t) => !t.active && pickable(t))
+                const to = others.find((t) => t.id === pick) ?? others.find((t) => t.suggested) ?? others[0]
+                const suggested = info.tiers.find((t) => t.suggested && t.available)
+                return (
+                  <div>
+                    <Row label={info.custom ? 'Use Minimum 1.0' : 'Model size'}
+                      detail={info.custom ? `Choose a size. It replaces ${name}.`
+                        : suggested?.active ? `${suggested.name} suits this Mac's ${Math.round(info.memory / 2 ** 30)} GB of memory.`
+                        : suggested ? `${suggested.name} is recommended for this Mac's ${Math.round(info.memory / 2 ** 30)} GB of memory.` : undefined}>
+                      <button type="button" className={quiet} aria-expanded={open === 'sizes'}
+                        onClick={() => { setRefused(null); setOpen((o) => (o === 'sizes' ? 'none' : 'sizes')) }}>
+                        {open === 'sizes' ? 'Close' : 'Change…'}
+                      </button>
+                    </Row>
+                    <AnimatePresence initial={false}>
+                      {open === 'sizes' && (
+                        <motion.div key="sizes" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: 0.3, ease }} className="overflow-hidden px-4">
+                          <div className="pb-4">
+                            <TierList tiers={info.tiers} value={to?.id ?? null} size="bytes" markActive
+                              onChange={(t) => { setRefused(null); if (!info.tiers.find((x) => x.id === t)?.active) setPick(t) }} />
+                            {to && (
+                              <div className="mt-4">
+                                <p className="px-1 pb-2 text-[12px] leading-[18px] text-faint">
+                                  This replaces {name}. Minimum downloads {to.name} first, then deletes {name}.
+                                </p>
+                                <HoldButton size="sm" holdTime={1000} radius={12} onHold={() => send({ cmd: 'useTier', tier: to.id })}
+                                  backgroundColor="rgba(28,28,30,0.045)" fillColor={INK} textColor="#48484C" fillTextColor="#ffffff"
+                                  doneLabel="Starting the download" glow={false} className="w-full">
+                                  Hold to use {to.name}
+                                </HoldButton>
+                              </div>
+                            )}
+                            {refused && <p role="alert" className="mt-2 px-1 text-[13px] leading-5 text-dim">{refused}</p>}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                )
+              })()}
               <div>
                 <Row label="Use a different model" detail="Paste a Hugging Face link. Minimum keeps one model at a time.">
                   <button type="button" className={quiet} aria-expanded={open === 'find'} disabled={!info}
@@ -174,32 +220,6 @@ export function SettingsPanel({ onClose, modelName, modelSwitch, problem }: Prop
                   )}
                 </AnimatePresence>
               </div>
-              {info?.custom && (
-                <div>
-                  <Row label="Use Minimum 1.0" detail={`Downloads ${gb(info.minimumBytes)} to go back. This replaces ${name}.`}>
-                    <button type="button" className={quiet} aria-expanded={open === 'minimum'}
-                      onClick={() => { setRefused(null); setOpen((o) => (o === 'minimum' ? 'none' : 'minimum')) }}>
-                      {open === 'minimum' ? 'Close' : 'Switch back…'}
-                    </button>
-                  </Row>
-                  <AnimatePresence initial={false}>
-                    {open === 'minimum' && (
-                      <motion.div key="minimum" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}
-                        transition={{ duration: 0.3, ease }} className="overflow-hidden px-4">
-                        <div className="pb-4">
-                          <p className="px-1 pb-2 text-[12px] leading-[18px] text-faint">Minimum downloads Minimum 1.0 first, then deletes {name}.</p>
-                          <HoldButton size="sm" holdTime={1000} radius={12} onHold={() => send({ cmd: 'useMinimum' })}
-                            backgroundColor="rgba(28,28,30,0.045)" fillColor={INK} textColor="#48484C" fillTextColor="#ffffff"
-                            doneLabel="Starting the download" glow={false} className="w-full">
-                            Hold to use Minimum 1.0
-                          </HoldButton>
-                          {refused && <p role="alert" className="mt-2 px-1 text-[13px] leading-5 text-dim">{refused}</p>}
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
-              )}
               {modelSwitch?.phase === 'error' && modelSwitch !== earlier && modelSwitch.message && (
                 <p role="alert" className="px-4 py-3 text-[13px] leading-5 text-dim">{modelSwitch.message}</p>
               )}

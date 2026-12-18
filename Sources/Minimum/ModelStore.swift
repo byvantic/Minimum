@@ -5,8 +5,8 @@ import CryptoKit
 /// the app: the setup screen downloads them on first launch into ~/Library/Application Support/Minimum/Models,
 /// and each file must match its SHA-256 fingerprint before Minimum will use it.
 ///
-/// The language model is one of two things, saved in `model.json`: Minimum 1.0 (the default, from one pinned
-/// Hugging Face commit), or a model the person chose themselves. Only ever one of them is on disk.
+/// The language model is one of two things, saved in `model.json`: a size of Minimum 1.0 (T, S, M or L, each from one
+/// pinned Hugging Face commit; S is the default), or a model the person chose themselves. Only ever one is on disk.
 enum ModelStore {
     struct File {
         /// What the file is called on this Mac.
@@ -25,13 +25,138 @@ enum ModelStore {
         }
     }
 
-    static let minimumFile = File(name: Engine.modelFile,
-         remote: "DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic.Q4_K_S.gguf",
-         repo: "mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF",
-         commit: "8b9d295420a253e789ab41c3f6099d06a0a492be",
-         bytes: 2_631_774_272,
-         sha256: "e8842aed765ab07566a6950f92abfae4955508a5e257518f179a08945c576236",
-         legacyNames: ["DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic.Q4_K_S.gguf"])
+    // MARK: - Minimum 1.0's sizes
+
+    /// Minimum 1.0 comes in five sizes. T (tiny) is the smallest and quickest; S runs well on any Apple-silicon Mac
+    /// and is the default; M, L and XL are larger models for Macs with more memory. Each is kept on this Mac as
+    /// "Minimum 1.0 <size>.gguf" (a model published in parts as "Minimum 1.0 <size>-00001-of-00002.gguf" and so on,
+    /// the naming llama.cpp follows to find the other parts), whatever it is called where it comes from.
+    enum Tier: String, Codable, CaseIterable {
+        case t = "T", s = "S", m = "M", l = "L", xl = "XL"
+        var name: String { "\(Engine.modelName) \(rawValue)" }
+        var fileName: String { "\(name).gguf" }
+    }
+
+    struct TierSpec {
+        let tier: Tier
+        /// The model's file, or its parts in order (llama.cpp is handed the first). Empty until a model has been
+        /// pinned for this size; the interface lists it as coming soon.
+        let files: [File]
+        var file: File? { files.first }
+        var bytes: Int64 { files.reduce(0) { $0 + $1.bytes } }
+        let quant: String
+        /// Whether its chat template writes <think> blocks.
+        let thinks: Bool
+        /// Whether Balanced uses the opener tuned for Minimum 1.0 S (see ReplyLoop).
+        let steered: Bool
+        /// One line for the setup screen and Settings.
+        let blurb: String
+    }
+
+    /// A pinned build of one size: where it comes from, its exact size and fingerprint. Its name on this Mac follows the size.
+    static func pinned(_ t: Tier, repo: String, commit: String, remote: String, bytes: Int64, sha256: String,
+                       legacyNames: [String] = []) -> [File] {
+        [File(name: t.fileName, remote: remote, repo: repo, commit: commit, bytes: bytes, sha256: sha256,
+              legacyNames: legacyNames + [(remote as NSString).lastPathComponent])]
+    }
+
+    /// A pinned build published in parts: each is kept as "Minimum 1.0 XL-00001-of-00002.gguf" and so on.
+    static func pinnedParts(_ t: Tier, repo: String, commit: String, parts: [(remote: String, bytes: Int64, sha256: String)]) -> [File] {
+        parts.enumerated().map { i, p in
+            File(name: String(format: "%@-%05d-of-%05d.gguf", t.name, i + 1, parts.count), remote: p.remote, repo: repo,
+                 commit: commit, bytes: p.bytes, sha256: p.sha256, legacyNames: [(p.remote as NSString).lastPathComponent])
+        }
+    }
+
+    /// To change a size: pin its file with `pinned(...)` or `pinnedParts(...)` (repository, commit, path, size and
+    /// SHA-256 from Hugging Face), set its rounding and whether it thinks, and update the credits in README.md and
+    /// THIRD-PARTY-NOTICES.txt. `thinks` must match what llama.cpp finds: a chat template with <think> blocks.
+    static let tiers: [TierSpec] = [
+        TierSpec(tier: .t,
+                 files: pinned(.t, repo: "mradermacher/Huihui-Qwen3.5-2B-abliterated-GGUF",
+                               commit: "7f5aee7d2dc4df18bd67eab85ea81e0bc2e98a2c",
+                               remote: "Huihui-Qwen3.5-2B-abliterated.Q4_K_S.gguf",
+                               bytes: 1_207_730_624,
+                               sha256: "911cc8eeba571b6f518b1db62938e42e2ae0d74adde9271f9895ba9ac775c712"),
+                 quant: "Q4_K_S", thinks: true, steered: false,
+                 blurb: "The smallest and quickest. Suits 8 GB Macs."),
+        TierSpec(tier: .s,
+                 files: pinned(.s, repo: "mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF",
+                               commit: "8b9d295420a253e789ab41c3f6099d06a0a492be",
+                               remote: "DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic.Q4_K_S.gguf",
+                               bytes: 2_631_774_272,
+                               sha256: "e8842aed765ab07566a6950f92abfae4955508a5e257518f179a08945c576236",
+                               // 1.0 and 1.1 kept it as "Minimum 1.0.gguf".
+                               legacyNames: ["Minimum 1.0.gguf"]),
+                 quant: "Q4_K_S", thinks: true, steered: true,
+                 blurb: "Quick and light. Suits 16 GB Macs."),
+        TierSpec(tier: .m,
+                 files: pinned(.m, repo: "mradermacher/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-GGUF",
+                               commit: "a713868aa6cd2df2225dee8f77d1b8b07414d742",
+                               remote: "DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic.Q4_K_S.gguf",
+                               bytes: 5_488_555_872,
+                               sha256: "c11a17c15fa15300955139c3acdfd7eccc8b3192e33986299fe78dfb9de2032c"),
+                 // The same family as S, so the Balanced opener suits it too.
+                 quant: "Q4_K_S", thinks: true, steered: true,
+                 blurb: "Sharper answers. Suits 24 GB Macs."),
+        TierSpec(tier: .l,
+                 files: pinned(.l, repo: "HauhauCS/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced",
+                               commit: "ae8045ac2bd216293ca49a3065da2c942dde4b68",
+                               remote: "Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf",
+                               bytes: 7_381_381_760,
+                               sha256: "59656d7494d6376ca97e9e20b64ea2e16cd97f12ec6d47bfccba91cb785b5134"),
+                 // Gemma 4's template has no <think> blocks, so Minimum runs it without thinking.
+                 quant: "Q4_K_M", thinks: false, steered: false,
+                 blurb: "More capable still. Suits 32 GB Macs and up."),
+        TierSpec(tier: .xl,
+                 files: pinnedParts(.xl, repo: "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF",
+                                    commit: "49f35b4c7e2180028143ce868754e005f9912439",
+                                    parts: [("Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf", 22_629_933_344,
+                                             "75b95aff33b71cbe5d90eb971aa3e98864f77eb46bb27321ff096f10f5f51135"),
+                                            ("Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00002-of-00002.gguf", 12_800_286_912,
+                                             "e9fc67c0527a3c4f3e38f58da39378a276bd32f9b4583968964c75e45ac0b1f4")]),
+                 quant: "IQ4_XS", thinks: true, steered: false,
+                 blurb: "The most capable. Suits 128 GB Macs and up."),
+    ]
+
+    static func spec(_ t: Tier) -> TierSpec { tiers.first { $0.tier == t }! }
+
+    /// Every name a size of Minimum 1.0 is kept under, so a model the person chose never takes one.
+    static var tierFileNames: [String] { Tier.allCases.map(\.fileName) + tiers.flatMap { $0.files.map(\.name) } }
+
+    static let memory = ProcessInfo.processInfo.physicalMemory
+
+    /// The size to suggest for this Mac: the largest one that leaves plenty of room. macOS and the apps beside
+    /// Minimum get 4 GB first, and the model may take at most 30% of what is left, so the conversation, the
+    /// speech model and everything else the person has open still fit. That comes to T on 8 GB, S on 16 GB,
+    /// M on 24 GB, L from 32 GB and XL from 128 GB. Any size that fits can still be chosen.
+    static func suggestedTier(memory: UInt64 = memory) -> Tier {
+        let room = Double(memory) - Double(4 << 30)
+        return tiers.last { !$0.files.isEmpty && Double($0.bytes) <= room * 0.30 }?.tier ?? .t
+    }
+
+    /// Whether a size can be chosen on this Mac. From 48 GB of memory, every size that physically fits (the model
+    /// taking at most 85% of memory, which XL does from 48 GB). Below that: the suggested size, anything smaller,
+    /// and the one above it, as long as the model takes no more than half the memory. Anything else is shown
+    /// greyed out and refused.
+    static func allowed(_ t: Tier, memory: UInt64 = memory) -> Bool {
+        let s = spec(t)
+        guard !s.files.isEmpty else { return false }
+        if memory >= 48 << 30 { return Double(s.bytes) <= Double(memory) * 0.85 }
+        guard Double(s.bytes) <= Double(memory) * 0.5,
+              let i = Tier.allCases.firstIndex(of: t), let top = Tier.allCases.firstIndex(of: suggestedTier(memory: memory)) else { return false }
+        return i <= top + 1
+    }
+
+    /// Why a size can't be chosen here, in words for the person (nil when it can).
+    static func refusal(_ t: Tier, memory: UInt64 = memory) -> String? {
+        guard !allowed(t, memory: memory) else { return nil }
+        if spec(t).files.isEmpty { return "\(t.name) isn't available yet." }
+        return "Too large for this Mac's \(String(format: "%.0f", (Double(memory) / Double(1 << 30)).rounded())) GB of memory."
+    }
+
+    /// Minimum 1.0 S, the size every install before the sizes existed was running.
+    static var minimumFile: File { spec(.s).file! }
 
     static let speechFile = File(name: Engine.speechFile,
          remote: "ggml-base.en-q5_1.bin",
@@ -44,10 +169,12 @@ enum ModelStore {
     // MARK: - Which model
 
     /// The language model Minimum runs, as saved in Models/model.json. A copy of Minimum that has never
-    /// saved a choice (every install before bring-your-own-model) runs Minimum 1.0.
+    /// saved a choice (every install before bring-your-own-model) runs Minimum 1.0 S.
     struct Choice: Codable, Equatable {
         enum Kind: String, Codable { case minimum, custom }
         var kind: Kind
+        /// Which size of Minimum 1.0; nil for a model the person chose.
+        var tier: Tier?
         /// Where it comes from: repository, pinned commit and the file's path inside the repository.
         var repo: String
         var commit: String
@@ -66,16 +193,26 @@ enum ModelStore {
         /// listed at the next launch is a finished download that never became the model, and is removed.
         var pending: String?
 
-        static let minimum = Choice(kind: .minimum, repo: minimumFile.repo, commit: minimumFile.commit, remote: minimumFile.remote,
-                                    file: minimumFile.name, sha256: minimumFile.sha256, bytes: minimumFile.bytes,
-                                    name: Engine.modelName, thinking: true)
+        /// A size of Minimum 1.0, or nil while that size has no model yet.
+        static func builtIn(_ t: Tier) -> Choice? {
+            let s = spec(t)
+            guard let f = s.file else { return nil }
+            var c = Choice(kind: .minimum, repo: f.repo, commit: f.commit, remote: f.remote, file: f.name, sha256: f.sha256,
+                           bytes: s.bytes, name: t.name, thinking: s.thinks)
+            c.tier = t
+            return c
+        }
 
-        private enum Keys: String, CodingKey { case kind, repo, commit, remote, file, sha256, bytes, name, thinking, retired, pending }
+        /// Minimum 1.0 S: what a copy that has never chosen runs, and where a model that can't run falls back to.
+        static var minimum: Choice { builtIn(.s)! }
 
-        /// Minimum 1.0's source is never written to disk: it is recorded as the built-in choice, and read back as it.
+        private enum Keys: String, CodingKey { case kind, tier, repo, commit, remote, file, sha256, bytes, name, thinking, retired, pending }
+
+        /// Minimum 1.0's source is never written to disk: it is recorded as the built-in choice and its size, and read back as it.
         func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: Keys.self)
             try c.encode(kind, forKey: .kind)
+            try c.encodeIfPresent(tier, forKey: .tier)
             try c.encode(file, forKey: .file)
             try c.encode(name, forKey: .name)
             try c.encodeIfPresent(thinking, forKey: .thinking)
@@ -95,7 +232,9 @@ enum ModelStore {
             let retired = try c.decodeIfPresent([String].self, forKey: .retired)
             let pending = try c.decodeIfPresent(String.self, forKey: .pending)
             if kind == .minimum {
-                var m = Choice.minimum
+                // Written before the sizes existed (no tier), that was S. A size this version has no model for falls back to S too.
+                let t = try c.decodeIfPresent(Tier.self, forKey: .tier) ?? .s
+                var m = Choice.builtIn(t) ?? .minimum
                 m.retired = retired
                 m.pending = pending
                 self = m
@@ -115,13 +254,19 @@ enum ModelStore {
                 = (kind, repo, commit, remote, file, sha256, bytes, name, thinking, retired, pending)
         }
 
-        var asFile: File {
-            kind == .minimum ? minimumFile
-                : File(name: file, remote: remote, repo: repo, commit: commit, bytes: bytes, sha256: sha256)
+        private var builtInSpec: TierSpec? { kind == .minimum ? spec(tier ?? .s) : nil }
+        /// The file llama.cpp is handed: the model, or the first of its parts.
+        var asFile: File { asFiles[0] }
+        /// Everything that has to be on disk for it to run.
+        var asFiles: [File] {
+            if let s = builtInSpec, !s.files.isEmpty { return s.files }
+            return [File(name: file, remote: remote, repo: repo, commit: commit, bytes: bytes, sha256: sha256)]
         }
-        var thinks: Bool { kind == .minimum || thinking == true }
-        /// The size of the weights' rounding, from the file name ("Q4_K_M"); Minimum 1.0 is Q4_K_S.
-        var quant: String { kind == .minimum ? Engine.quant : (HuggingFace.quant(in: file) ?? "") }
+        var thinks: Bool { builtInSpec?.thinks ?? (thinking == true) }
+        /// Whether Balanced uses the opener tuned for Minimum 1.0 S.
+        var steered: Bool { builtInSpec?.steered ?? false }
+        /// The size of the weights' rounding, from the file name ("Q4_K_M") for a model the person chose.
+        var quant: String { builtInSpec?.quant ?? (HuggingFace.quant(in: file) ?? "") }
     }
 
     private static let choiceLock = NSLock()
@@ -158,8 +303,18 @@ enum ModelStore {
 
     static var activeFile: File { active.asFile }
 
-    /// The files the setup screen downloads: the language model, then the speech model.
-    static var files: [File] { [activeFile, speechFile] }
+    /// The files the setup screen downloads: the language model (all its parts), then the speech model.
+    static var files: [File] { active.asFiles + [speechFile] }
+
+    /// The verified path of the model to load, once every part of it is in place.
+    static var activeModelPath: String? {
+        let parts = active.asFiles
+        guard parts.allSatisfy(isVerified) else { return nil }
+        return path(parts[0]).path
+    }
+
+    /// Removes every file of a model (each part, with its partial download).
+    static func remove(_ c: Choice) { c.asFiles.forEach(remove) }
 
     /// Makes `new` the model Minimum runs and removes the file it replaces, with its partial download.
     /// The old file is listed in model.json first, so a quit part-way through still ends with it removed.
@@ -169,9 +324,10 @@ enum ModelStore {
     @discardableResult
     static func activate(_ new: Choice) -> Bool {
         let before = active
-        let old = activeFile
         var c = new
-        c.retired = Array(Set((before.retired ?? []) + (old.name.lowercased() == c.file.lowercased() ? [] : [old.name])))
+        let incoming = Set(c.asFiles.map { $0.name.lowercased() })
+        let leaving = before.asFiles.map(\.name).filter { !incoming.contains($0.lowercased()) }
+        c.retired = Array(Set((before.retired ?? []) + leaving))
         c.pending = nil
         guard setActive(c) else { setActive(before); return false }
         pruneStale()
@@ -305,8 +461,10 @@ enum ModelStore {
             changed = true
         }
         if let p = c.pending, p.lowercased() != inFlight?.lowercased() {
-            // Only the finished file goes; a partial download is kept for the next try.
-            if !keep.contains(p.lowercased()) { unswapped.append(p) }
+            // Only finished files go; a partial download is kept for the next try. A size in parts is noted by
+            // its first part, and every part of it goes.
+            let parts = tiers.first { $0.file?.name.lowercased() == p.lowercased() }?.files.map(\.name) ?? [p]
+            unswapped += parts.filter { !keep.contains($0.lowercased()) }
             c.pending = nil
             changed = true
         }

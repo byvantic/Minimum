@@ -41,13 +41,13 @@ final class ModelSwitch {
     /// Starts downloading `choice`. Returns why it can't, in words for the person, or nil once it has started.
     func start(_ choice: ModelStore.Choice) -> String? {
         guard target == nil else { return "Another model is already being downloaded." }
-        let file = choice.asFile
+        let files = choice.asFiles
         // The old model stays until the new one is checked, so both need room at once.
-        let need = ModelStore.total(of: [file]) - ModelStore.onDisk(of: [file]) + 512 << 20
+        let need = ModelStore.total(of: files) - ModelStore.onDisk(of: files) + 512 << 20
         guard ModelStore.freeBytes >= need else { return Self.spaceMessage(need: need, free: ModelStore.freeBytes) }
         target = choice
-        ModelStore.setPending(file.name)
-        downloader.start([file])
+        ModelStore.setPending(files[0].name)
+        downloader.start(files)
         return nil
     }
 
@@ -69,7 +69,7 @@ final class ModelSwitch {
     }
 
     private func fail(_ message: String, discard: Bool) {
-        if discard, let t = target { ModelStore.remove(t.asFile) }
+        if discard, let t = target { ModelStore.remove(t) }
         ModelStore.setPending(nil)
         let event = Event.failed(message)
         onEvent?(event)
